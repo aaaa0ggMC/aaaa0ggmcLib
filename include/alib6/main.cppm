@@ -25,3 +25,4 @@ export import alib6.algo;
 export import alib6.co;
 export import alib6.clock;
 export import alib6.request;
+export import alib6.compact;

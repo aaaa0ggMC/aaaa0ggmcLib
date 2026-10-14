@@ -108,6 +108,7 @@ int main() {
 | **[协程与时钟调度 (Co & Clock)](./co_clock.md)** | `alib6.co`, `alib6.clock` | 基于 `std::generator` 的 `Task<T>` 协程任务、`Signal`/`WaitGroup`/`Race` 原子同步原语、`Clock`/`Trigger`/`RateLimiter` 自适应 FPS 限制器 |
 | **[经典算法库 (Algo)](./algo.md)** | `alib6.algo` | 细粒度模块化 9 种排序算法（快排含 Lomuto/Hoare/MedianThree）+ 2 种搜索算法（朴素 / KMP）、`InjectPosIterator` 交换过程追踪钩子 |
 | **[批量窃取请求队列 (Request)](./request.md)** | `alib6.request` | 多生产者/多消费者双队列批量窃取（Batch Stealing）、PMR 队列优化与 `std::visit` 零虚表请求分发 |
+| **[便民设施 (Compact)](./compact.md)** | `alib6.compact` | 配置装载流水线 `load_config_from_*`（Schema 生成/编译/校验/反序列化一条龙），失败可退回默认值或上报 `ErrorWrapper` |
 
 ---
 
