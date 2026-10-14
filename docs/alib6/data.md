@@ -101,6 +101,21 @@ if (res.success) {
 }
 ```
 
+### 3.1 `Validator::Result` 诊断输出 (`write_to_log` / `std::formatter`)
+
+`Validator::Result` 同时支持日志流式输出与 `std::format`，无需手动遍历错误向量：
+
+```cpp
+auto res = val.validate(config);
+
+// 1. 直接流入日志（走 write_to_log，写入日志缓冲，无中间分配）
+lg(Error) << "Bad config: " << res << endlog;
+
+// 2. std::format / std::println
+std::println("{}", res);
+// Validator::Result(success=false, errors=["port : type mismatch"], missing=set("app_name"))
+```
+
 ---
 
 ## 4. C++26 静态反射与异类字段匹配 (`:reflect`)
