@@ -25,6 +25,13 @@
 #ifdef ALIB6_HAS_GLM
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <charconv>
+#include <concepts>
+#include <format>
+#include <iterator>
+#include <memory_resource>
+
+namespace pmr = std::pmr;
 
 namespace alib6::log {
 
