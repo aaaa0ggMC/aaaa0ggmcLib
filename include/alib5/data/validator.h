@@ -300,6 +300,23 @@ namespace alib5 {
             void missing_validate(std::string_view m) {
                 if(enable_missing) missings.emplace(m);
             }
+
+            /**
+             * @brief 把校验诊断写入任意可追加的目标（日志流 / pmr::string 等）
+             * @note 容器直接走 std::format 的 range 格式化，直接写入目标缓冲，无中间分配
+             * 
+             * \par Original Comment
+             * English: Write validation diagnostics into any appendable target (log stream / pmr::string).
+             * Chinese: 把校验诊断写入任意可追加的目标（日志流 / pmr::string 等）
+             */
+            template<class Target>
+            void write_to_log(Target& target) const {
+                std::format_to(
+                    std::back_inserter(target),
+                    "Validator::Result(success={}, errors={}, missing={})",
+                    success, recorded_errors, missings
+                );
+            }
         };
 
         using ValidateMethod = std::function<bool(dadata_t& node, std::pmr::vector<std::pmr::string>& args)>;
@@ -378,5 +395,19 @@ namespace alib5 {
     using dresult_t = Validator::Result;
 
 } // namespace alib5
+
+namespace std {
+    /**
+     * @brief Validator::Result 的 std::format 支持 (经 write_to_log 渲染诊断文本)
+     */
+    template<>
+    struct formatter<alib5::Validator::Result> : formatter<string_view> {
+        auto format(const alib5::Validator::Result& result, format_context& ctx) const {
+            std::pmr::string rendered;
+            result.write_to_log(rendered);
+            return formatter<string_view>::format(rendered, ctx);
+        }
+    };
+}
 
 #endif

@@ -68,6 +68,9 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
         Node * n;
         std::string_view key { "" };
         int index { -1 };
+        // 整棵子树是否由"可选键缺席"自动补出的空壳派生:
+        // 壳内只负责让子树里的 default_value 落地, 不强制任何 required 校验
+        bool relaxed_missing {false};
     };
     using n_t = std::variant<std::string_view,size_t>;
     std::vector<n_t> visit_tree;
@@ -78,13 +81,14 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
         size_t index;
         std::string_view name;
         Node * n;
+        bool relaxed_missing {false};
     };
     std::vector<ONext> object_next;
-    frames.emplace_back(&doc,&root);
+    frames.emplace_back(&doc,&root,"",-1,false);
     int depth = 0;
 
     while(!frames.empty()){
-        auto [d,n,key,index] = frames.back();
+        auto [d,n,key,index,relaxed_missing] = frames.back();
         frames.pop_back();
 
         if (d == nullptr) {
@@ -122,6 +126,10 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
             }
             return gen_loc;
         };
+
+        // relaxed_missing 模式: 整个子树是"可选键缺席"补出的空壳,
+        // 跳过一切叶子级强制校验 (类型/枚举/长度/自定义), 直接下钻让子树里的 default_value 落地
+        if(!relaxed_missing){
 
         // 默认值覆盖
         if(d->is_null() && n->default_value){
@@ -256,6 +264,8 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
             }
         }
 
+        } // end of !relaxed_missing
+
         auto push_vis = [&]{
             if(index >= 0)visit_tree.emplace_back((size_t)index);
             else visit_tree.emplace_back(key);
@@ -277,7 +287,7 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
                     // 如果arr[i]为NULL并且array_subs[i]存在默认值,那么填充
                     if(arr[i].is_null() && n->array_subs[i].default_value){
                         arr[i] = *n->array_subs[i].default_value;
-                    }else frames.emplace_back(&arr[i],&n->array_subs[i],"",i);
+                    }else frames.emplace_back(&arr[i],&n->array_subs[i],"",i,relaxed_missing);
                 }
             }else if(!n->array_subs.empty()){
                 push_vis();
@@ -287,7 +297,7 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
                 for(size_t i = 0;i < arr.size();++i){
                     if(arr[i].is_null() && n->array_subs[0].default_value){
                         arr[i] = *n->array_subs[0].default_value;
-                    }else frames.emplace_back(&arr[i],&n->array_subs[0],"",i);
+                    }else frames.emplace_back(&arr[i],&n->array_subs[0],"",i,relaxed_missing);
                 }
             }
         }else if(d->is_object()){
@@ -307,17 +317,27 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
                             obj[k] = *v.default_value;
                             // std::cout << "HAS DEFAULT" << std::endl;
                             continue;
-                        }else if(v.type_restrict == Node::RArray){
-                            // std::cout << "GENN ARR " << k << std::endl;
-                            obj[k].set<darray_t>();
-                            auto it = obj.find(k);
-                            object_next.emplace_back(it.it->second,k,&v);
-                        }else if(v.type_restrict == Node::RObject){
-                            obj[k].set<dobject_t>();
+                        }
+
+                        if(v.type_restrict == Node::RArray || v.type_restrict == Node::RObject){
+                            // 结构化键缺席: 补壳并下钻, 让子树里的 default_value 有机会落地
+                            // - required 键保持严格 (孙级缺 required 照常报错), 与历史行为一致
+                            // - optional 键 / 已处于 relaxed 子树内: 整棵 relaxed, 只填默认不强制
+                            bool child_relaxed = relaxed_missing || !v.required;
+                            if(v.type_restrict == Node::RArray){
+                                // std::cout << "GENN ARR " << k << std::endl;
+                                obj[k].set<darray_t>();
+                            }else{
+                                obj[k].set<dobject_t>();
+                            }
                             // 因为上面的旧的it不支持copy operator
                             auto it = obj.find(k);
-                            object_next.emplace_back(it.it->second,k,&v);
-                        }else if(v.required){
+                            object_next.emplace_back(it.it->second,k,&v,child_relaxed);
+                            continue;
+                        }
+
+                        // 标量键缺席
+                        if(v.required && !relaxed_missing){
                             if(result.enable_string_errors)result.record_error(
                                 "{} : Required child {},but missing",
                                 get_vitree(),
@@ -327,10 +347,12 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
                             success = false;
                             break;
                         }
+                        // optional 或 relaxed: 静默跳过, 交由 C++ 侧默认成员初始化兜底
                     }
                 }else{
                     // 先不急,这个也要确保引用一致
-                    object_next.emplace_back(it.it->second,k,&v);
+                    // 在场键: 继承当前帧的 relaxed 状态
+                    object_next.emplace_back(it.it->second,k,&v,relaxed_missing);
                 }
             }
             /// 因为前面有输出,所以push_vis需要靠后
@@ -338,7 +360,7 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
            
             if(fail)continue;
             for(auto & i : object_next){
-                frames.emplace_back(&obj.children[i.index],i.n,i.name,-1);
+                frames.emplace_back(&obj.children[i.index],i.n,i.name,-1,i.relaxed_missing);
             }
         }
     }
