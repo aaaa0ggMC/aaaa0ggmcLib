@@ -2,7 +2,7 @@
  * @file aerr_id.h
  * @brief Error code identifiers for alib5. / alib5 的错误码定义。
  * @author aaaa0ggmc
- * @date 2026/06/18
+ * @date 2026/10/23
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -38,6 +38,8 @@ namespace alib5{
     constexpr int64_t err_empty_data = -11;
     /// @brief Expression evaluation failure. eval错误
     constexpr int64_t err_eval_error = -12;
+    /// @brief Configuration loading/validation pipeline failed. 配置装载/校验流水线失败
+    constexpr int64_t err_config_error = -13;
 
     /// @brief Maps a web sub-error code v into the reserved web error range (returns -10000 - v). 这里是专门为web开出的错误列表
     constexpr int64_t err_web(int64_t v){return -10000 - v;}
