@@ -1003,3 +1003,47 @@ CV              :5.305%
 
 [algo]: ./res/algo.png
 [def]: ./res/alogger.png
+## alib6 特性回移 (alib5)
+
+以下能力从 alib6 回移到 alib5，行为保持一致：
+
+### 命令行解释器 acommand
+- 支持第一个路由 token 之前的选项/开关（根层预扫描），如 `prog -j -i /x mods list`
+- 支持路由 token 之间及位置参数混排的选项
+- 新增 `--` 终止符：其后 token 一律视为位置参数，不再解析选项/开关
+- 长选项不再按前缀匹配另一个长选项（`--fomod` 不会吞掉 `--fomod-defaults`）
+- `get` / `check` 支持「当前层 -> 更浅层 -> 根层」的近者优先查找
+
+### 数据处理 adata
+- JSON dump 转义改为合法 RFC 8259（键与值统一转义，`ensure_ascii` 使用 UTF-16 代理对）
+- 新增 Flat 扁平化文本策略：`doc.str<data::Flat>()` -> `a.b=1,c=2`（控制台/日志友好，有损）
+- `IsDataPolicy` 拆分为 `IsDataParser` + `IsDataDumper`（别名保留）
+- 反射新增 `attr::alias` / `attr::fill_by` 注解与 `fill_matching` 异类结构体填充
+  （匹配优先级 Alias > Rename > Origin，且校验类型可赋值）
+- schema 新增 `attr::schema::required`；对象型节点的成员级约束落到 `[ALIB5_OBJ]` magic key
+- Validator：可选结构体键缺席时整棵子树免检（只补默认值），不再误报 required
+- `Validator::Result` 支持 `write_to_log` 与 `std::format`
+
+### 配置装载 compact
+```cpp
+#include <alib5/compact/load_config.h>
+
+struct ServerCfg {
+    std::string host{"127.0.0.1"};
+    int port{8080};
+};
+
+// 口味 1: 出参 + Result
+ServerCfg cfg;
+auto r = alib5::compact::load_config_from_file<ServerCfg>("config.json", cfg);
+
+// 口味 2: 返回 T (失败返回默认构造并 invoke_error 上报)
+auto cfg2 = alib5::compact::load_config_from_memory<ServerCfg>(text);
+```
+
+### 日志 alogger
+- `alib5/log/fastfmt.h` 由 `streamed_context.h` 自动包含：为指针 / 线程 ID / 源码位置 /
+  chrono / path / error_code / byte / pair / optional / variant 提供零抽象 `write_to_log` 重载
+- `alib5/log/glm_ext.h` 为 opt-in 头文件，提供 glm vec/qua 的 `write_to_log` 重载
+
+回归测试见 `tests/alib5/`（`xmake b gtest5 && xmake r gtest5`）。
