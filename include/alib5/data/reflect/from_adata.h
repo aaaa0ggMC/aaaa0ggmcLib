@@ -14,6 +14,7 @@
 #ifndef ALIB5_ADATA_REFLECT_FROM_ADATA
 #define ALIB5_ADATA_REFLECT_FROM_ADATA
 #include <alib5/data/reflect/kernel.h>
+#include <alib5/data/reflect/fill_matching.h>
 #include <alib5/data/kernel.h>
 
 namespace alib5::detail {
@@ -154,7 +155,8 @@ namespace alib5::detail {
 
                 if constexpr(!std::meta::is_reference_type(element_type_info)) {
                     constexpr auto original_name = std::meta::identifier_of(item);
-                    std::string_view name = original_name;
+                    using Inspector = MemberInspector<item>;
+                    std::string_view name = Inspector::get_name();
 
                     constexpr static auto child_annotations = std::define_static_array(
                         std::meta::annotations_of(item)
@@ -163,14 +165,7 @@ namespace alib5::detail {
                         child_annotations
                     );
 
-                    if constexpr(
-                        !has_annotation_with_trait<attr::AttributeTraits::DeseriSkip, array_annotations.size(), array_annotations>() &&
-                        !has_annotation_with_trait<attr::AttributeTraits::GeneralSkip, array_annotations.size(), array_annotations>()
-                    ) {
-                        // Check annotation. (Original: 检测annotation)
-                        constexpr static auto rename_attr = annotation_do_if_trait<attr::AttributeTraits::Rename, array_annotations.size(), array_annotations>();
-                        if constexpr(!not_found_annotation(rename_attr)) name = rename_attr.new_name();
-
+                    if constexpr(!Inspector::is_deseri_skip()) {
                         if constexpr(cfg.debug) {
                             if(debug_logger) [[likely]] {
                                 *debug_logger << "Type         : " << std::meta::display_string_of(^^InT) << fls
@@ -186,6 +181,42 @@ namespace alib5::detail {
                                 array_annotations.size(),
                                 array_annotations
                             >(fill_data.[: item :], root[name], debug_logger);
+                        } else {
+                            // 映射名缺席时尝试别名匹配 (alias)
+                            for(auto proxy : root.object()) {
+                                if(Inspector::matches_name(proxy.first())) {
+                                    _from_adata<
+                                        cfg,
+                                        array_annotations.size(),
+                                        array_annotations
+                                    >(fill_data.[: item :], proxy.second(), debug_logger);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 后置阶段：执行 fill_by 异类填充
+            template for(
+                constexpr auto m_tgt :
+                std::define_static_array(
+                    std::meta::nonstatic_data_members_of(^^InT, context)
+                )
+            ) {
+                using TgtInspector = MemberInspector<m_tgt>;
+                if constexpr(TgtInspector::has_fill_by()) {
+                    constexpr auto src_name = TgtInspector::get_fill_by_source();
+                    template for(
+                        constexpr auto m_src :
+                        std::define_static_array(
+                            std::meta::nonstatic_data_members_of(^^InT, context)
+                        )
+                    ) {
+                        using SrcInspector = MemberInspector<m_src>;
+                        if constexpr(std::meta::identifier_of(m_src) == src_name || SrcInspector::get_name() == src_name) {
+                            fill_matching(fill_data.[: m_tgt :], fill_data.[: m_src :]);
                         }
                     }
                 }

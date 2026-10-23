@@ -311,6 +311,197 @@ namespace alib5 {
             }
             return false;
         }
+
+    /**
+     * @brief 反射注解提取辅助：以 std::meta::info 为键统一查询成员注解.
+     * 
+     * \par Original Comment
+     * English: Reflection annotation helpers keyed by std::meta::info.
+     * Chinese: 反射注解提取辅助，以std::meta::info为键
+     */
+    namespace refl {
+
+        /**
+         * @brief 提取单个数据成员上的注解信息（别名/填充/跳过/命名匹配等）.
+         */
+        template<std::meta::info Member>
+        struct MemberAnnotationInspector {
+            /// 是否含有指定 trait 的注解
+            template<attr::AttributeTraits Tr>
+            static constexpr bool has_trait() noexcept {
+                static constexpr auto annos = std::define_static_array(std::meta::annotations_of(Member));
+                template for(constexpr auto anno : annos) {
+                    constexpr auto anno_type = std::meta::type_of(anno);
+                    using AnnoT = [: anno_type :];
+                    using Decayed = std::decay_t<AnnoT>;
+
+                    if constexpr (requires { Decayed::attribute_trait; }) {
+                        if constexpr (Decayed::attribute_trait == Tr) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+
+            /// 映射名：有 rename 用 rename，否则用原始标识符
+            static constexpr std::string_view get_name() noexcept {
+                static constexpr auto annos = std::define_static_array(std::meta::annotations_of(Member));
+                template for(constexpr auto anno : annos) {
+                    constexpr auto anno_type = std::meta::type_of(anno);
+                    using AnnoT = [: anno_type :];
+                    using Decayed = std::decay_t<AnnoT>;
+
+                    if constexpr (requires { Decayed::attribute_trait; }) {
+                        if constexpr (Decayed::attribute_trait == attr::AttributeTraits::Rename) {
+                            return AnnoT::new_name();
+                        }
+                    }
+                }
+                return std::meta::identifier_of(Member);
+            }
+
+            /// 是否声明了 fill_by / fill_from
+            static constexpr bool has_fill_by() noexcept {
+                return has_trait<attr::AttributeTraits::FillBy>();
+            }
+
+            /// fill_by 声明的源成员名
+            static constexpr std::string_view get_fill_by_source() noexcept {
+                static constexpr auto annos = std::define_static_array(std::meta::annotations_of(Member));
+                template for(constexpr auto anno : annos) {
+                    constexpr auto anno_type = std::meta::type_of(anno);
+                    using AnnoT = [: anno_type :];
+                    using Decayed = std::decay_t<AnnoT>;
+
+                    if constexpr (requires { Decayed::attribute_trait; }) {
+                        if constexpr (Decayed::attribute_trait == attr::AttributeTraits::FillBy) {
+                            return AnnoT::source_name();
+                        }
+                    }
+                }
+                return "";
+            }
+
+            /// 序列化时跳过（含 fill_by 成员，其值来自异类填充而非自身数据）
+            static constexpr bool is_seri_skip() noexcept {
+                return has_trait<attr::AttributeTraits::GeneralSkip>() ||
+                       has_trait<attr::AttributeTraits::SeriSkip>() ||
+                       has_fill_by();
+            }
+
+            /// 反序列化时跳过（含 fill_by 成员）
+            static constexpr bool is_deseri_skip() noexcept {
+                return has_trait<attr::AttributeTraits::GeneralSkip>() ||
+                       has_trait<attr::AttributeTraits::DeseriSkip>() ||
+                       has_fill_by();
+            }
+
+            /// schema 生成时跳过（含 fill_by 成员）
+            static constexpr bool is_schema_skip() noexcept {
+                return has_trait<attr::AttributeTraits::GeneralSkip>() ||
+                       has_trait<attr::AttributeTraits::SchemaSkip>() ||
+                       has_fill_by();
+            }
+
+            /// 是否声明了 omit_empty
+            static constexpr bool is_omit_empty() noexcept {
+                return has_trait<attr::AttributeTraits::OmitEmpty>();
+            }
+
+            /// 是否声明了 rename
+            static constexpr bool has_rename() noexcept {
+                return has_trait<attr::AttributeTraits::Rename>();
+            }
+
+            /// 候选名是否命中本成员的别名
+            static constexpr bool matches_alias(std::string_view candidate) noexcept {
+                if (candidate.empty()) return false;
+                static constexpr auto annos = std::define_static_array(std::meta::annotations_of(Member));
+                template for(constexpr auto anno : annos) {
+                    constexpr auto anno_type = std::meta::type_of(anno);
+                    using AnnoT = [: anno_type :];
+                    using Decayed = std::decay_t<AnnoT>;
+
+                    if constexpr (requires { Decayed::attribute_trait; }) {
+                        if constexpr (Decayed::attribute_trait == attr::AttributeTraits::Alias) {
+                            if (AnnoT::contains(candidate)) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                return false;
+            }
+
+            /// 候选名是否命中本成员（映射名 / 原始名 / 别名）
+            static constexpr bool matches_name(std::string_view candidate) noexcept {
+                if (candidate == get_name() || candidate == std::meta::identifier_of(Member)) {
+                    return true;
+                }
+                return matches_alias(candidate);
+            }
+
+            /**
+             * @brief 计算当前目标成员与源成员的匹配精准度得分 (Score)
+             * 优先级: Alias (3) > Rename (2) > Origin (1) > No match (0)
+             */
+            template<std::meta::info OtherMember>
+            static consteval int match_score() noexcept {
+                using OtherInspector = MemberAnnotationInspector<OtherMember>;
+
+                constexpr auto tgt_origin = std::meta::identifier_of(Member);
+                constexpr auto tgt_rename = has_rename() ? get_name() : std::string_view{};
+                constexpr auto src_origin = std::meta::identifier_of(OtherMember);
+                constexpr auto src_rename = OtherInspector::has_rename() ? OtherInspector::get_name() : std::string_view{};
+
+                // 1. Alias 匹配 (优先级最高: Score 3)
+                if (OtherInspector::matches_alias(tgt_origin) || (!tgt_rename.empty() && OtherInspector::matches_alias(tgt_rename))) {
+                    return 3;
+                }
+                if (matches_alias(src_origin) || (!src_rename.empty() && matches_alias(src_rename))) {
+                    return 3;
+                }
+
+                // 2. Rename 匹配 (优先级第二: Score 2)
+                if (!tgt_rename.empty() && !src_rename.empty() && tgt_rename == src_rename) {
+                    return 2;
+                }
+                if (!src_rename.empty() && src_rename == tgt_origin) {
+                    return 2;
+                }
+                if (!tgt_rename.empty() && tgt_rename == src_origin) {
+                    return 2;
+                }
+
+                // 3. Origin 标识符原始名称匹配 (优先级基础: Score 1)
+                if (tgt_origin == src_origin) {
+                    return 1;
+                }
+
+                return 0;
+            }
+
+            /// 是否与另一成员匹配（score > 0）
+            template<std::meta::info OtherMember>
+            static consteval bool matches_member() noexcept {
+                return match_score<OtherMember>() > 0;
+            }
+        };
+
     }
+
+    }
+
+    /**
+     * @brief MemberAnnotationInspector 的命名空间级别名.
+     * 
+     * \par Original Comment
+     * English: Namespace-level alias so templates can reference the inspector without
+     *          hitting the `Ns::Ns::Template<dependent-arg>` parse ambiguity.
+     * Chinese: 命名空间级别名，规避 `Ns::Ns::Template<依赖实参>` 的解析歧义
+     */
+    template<std::meta::info Member>
+    using MemberInspector = detail::refl::MemberAnnotationInspector<Member>;
 }
 #endif

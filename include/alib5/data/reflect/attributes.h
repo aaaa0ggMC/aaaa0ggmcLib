@@ -134,6 +134,9 @@ namespace alib5 {
             OverrideIfConflict,
             Optional,
             Extra,
+            Alias,
+            FillBy,
+            Required,
         };
 
         // ================= MultiUse (Serialize[S], Deserialize[D] & Schema[Sc]) =================
@@ -153,6 +156,49 @@ namespace alib5 {
                 return S.view();
             }
         };
+
+        /**
+         * @brief [D] 反序列化时的别名匹配：数据里的键命中任一别名即视为该成员。
+         * 
+         * \par Original Comment
+         * English: Alias matching for deserialization, any hit maps to this member.
+         * Chinese: 反序列化别名匹配，命中任一别名即视为该成员
+         */
+        template<detail::fixed_string... Aliases>
+        struct alias {
+            constexpr static AttributeTraits attribute_trait = AttributeTraits::Alias;
+            constexpr static std::size_t count = sizeof...(Aliases);
+
+            constexpr static bool contains(std::string_view name) {
+                bool matched = false;
+                ([&] {
+                    if (Aliases.view() == name) matched = true;
+                }(), ...);
+                return matched;
+            }
+        };
+
+        /**
+         * @brief [D] 声明本成员由另一成员经 fill_matching 异类填充，不参与数据键匹配。
+         * 
+         * \par Original Comment
+         * English: Filled by another member through fill_matching (cross-struct matching).
+         * Chinese: 本成员由另一成员经 fill_matching 填充，不参与数据键匹配
+         */
+        template<detail::fixed_string S>
+        struct fill_by {
+            constexpr static AttributeTraits attribute_trait = AttributeTraits::FillBy;
+
+            constexpr static std::string_view source_name() {
+                return S.view();
+            }
+        };
+
+        /**
+         * @brief [D] fill_by 的别名写法。
+         */
+        template<detail::fixed_string S>
+        using fill_from = fill_by<S>;
 
         /**
          * @brief [SDSc] For container<...>, allows annotations to penetrate to internal data.
@@ -245,6 +291,17 @@ namespace alib5 {
              */
             struct optional {
                 constexpr static AttributeTraits attribute_trait = AttributeTraits::Optional;
+            };
+
+            /**
+             * @brief 显式标注这是必要的(默认策略即为必要,该注解用于强调语义).
+             * 
+             * \par Original Comment
+             * English: Explicitly mark this as required (the default policy is already required, this annotation emphasizes the semantics).
+             * Chinese: 显式标注这是必要的(默认策略即为必要,该注解用于强调语义)
+             */
+            struct required {
+                constexpr static AttributeTraits attribute_trait = AttributeTraits::Required;
             };
 
             /**

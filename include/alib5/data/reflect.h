@@ -19,6 +19,7 @@
 #include <limits.h>
 #include <meta>
 
+#include <alib5/data/reflect/fill_matching.h>
 #include <alib5/data/reflect/from_adata.h>
 #include <alib5/data/reflect/to_adata.h>
 #include <alib5/data/reflect/gen_schema.h>
@@ -50,19 +51,21 @@ namespace alib5 {
      * 
      * @tparam InT Type of the source data structure.
      * @param base The source data structure to serialize.
+     * @param res Memory resource used for the resulting AData tree.
      * @return AData The resulting AData object.
      */
     template<class InT> 
-    dadata_t to_adata(InT && base);
+    dadata_t to_adata(InT && base, std::pmr::memory_resource * res = ALIB5_DEFAULT_MEMORY_RESOURCE);
 
     /**
      * @brief Generates an AData schema representation for a specific type.
      * 
      * @tparam T Type to generate the schema for.
+     * @param res Memory resource used for the resulting schema tree.
      * @return AData The generated schema object.
      */
     template<class T>
-    dadata_t generate_schema();
+    dadata_t generate_schema(std::pmr::memory_resource * res = ALIB5_DEFAULT_MEMORY_RESOURCE);
 
 }
 
@@ -85,13 +88,13 @@ namespace alib5 {
     }
 
     template<class InT> 
-    inline dadata_t to_adata(InT && base) {
-        return detail::_to_adata(std::forward<InT>(base));
+    inline dadata_t to_adata(InT && base, std::pmr::memory_resource * res) {
+        return detail::_to_adata(std::forward<InT>(base), static_cast<std::nullptr_t*>(nullptr), res);
     }
 
     template<class T>
-    inline dadata_t generate_schema() {
-        return detail::_generate_schema<T>();
+    inline dadata_t generate_schema(std::pmr::memory_resource * res) {
+        return detail::_generate_schema<T>(res);
     }
 
 }

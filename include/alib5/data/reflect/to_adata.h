@@ -36,7 +36,8 @@ namespace alib5::detail {
         class LoggerType = std::nullptr_t,
         class InT
     > 
-    dadata_t _to_adata(InT && base, LoggerType * debug_logger = nullptr);
+    dadata_t _to_adata(InT && base, LoggerType * debug_logger = nullptr,
+        std::pmr::memory_resource * res = ALIB5_DEFAULT_MEMORY_RESOURCE);
 
 }
 
@@ -49,12 +50,12 @@ namespace alib5::detail {
         class LoggerType,
         class InT
     > 
-    inline dadata_t _to_adata(InT && base, LoggerType * debug_logger) {
+    inline dadata_t _to_adata(InT && base, LoggerType * debug_logger, std::pmr::memory_resource * res) {
         using T = std::decay_t<InT>;
         constexpr std::meta::info t_info = ^^T;
         constexpr std::meta::access_context context = std::meta::access_context::unchecked();
 
-        dadata_t root;
+        dadata_t root(res);
 
         constexpr auto target_is_direct = [&]() consteval -> bool {
             return requires {
@@ -122,7 +123,7 @@ namespace alib5::detail {
                 if constexpr(not_found_annotation(result)) {
                     root[i] = std::move(
                         _to_adata<cfg>(
-                            std::forward<InT>(base)[i], debug_logger
+                            std::forward<InT>(base)[i], debug_logger, res
                         )
                     );
                 } else {
@@ -134,7 +135,7 @@ namespace alib5::detail {
                             array_annotations.size(),
                             array_annotations
                         >(
-                            std::forward<InT>(base)[i], debug_logger
+                            std::forward<InT>(base)[i], debug_logger, res
                         )
                     );
                 }
@@ -158,8 +159,9 @@ namespace alib5::detail {
 
                 if constexpr(!std::meta::is_reference_type(item_type)) {
                     constexpr auto original_name = std::meta::identifier_of(item);
+                    using Inspector = MemberInspector<item>;
 
-                    std::string_view name = original_name;
+                    std::string_view name = Inspector::get_name();
 
                     constexpr static auto child_annotations = std::define_static_array(
                         std::meta::annotations_of(item)
@@ -168,15 +170,8 @@ namespace alib5::detail {
                         child_annotations
                     );
 
-                    if constexpr(
-                        !has_annotation_with_trait<attr::AttributeTraits::SeriSkip, array_annotations.size(), array_annotations>() &&
-                        !has_annotation_with_trait<attr::AttributeTraits::GeneralSkip, array_annotations.size(), array_annotations>()
-                    ) {
-                        // Check annotation. (Original: 检测annotation)
-                        constexpr static auto rename_attr = annotation_do_if_trait<attr::AttributeTraits::Rename, array_annotations.size(), array_annotations>();
-                        if constexpr(!not_found_annotation(rename_attr)) name = rename_attr.new_name();
-
-                        constexpr bool need_omit = has_annotation_with_trait<attr::AttributeTraits::OmitEmpty, array_annotations.size(), array_annotations>();
+                    if constexpr(!Inspector::is_seri_skip()) {
+                        constexpr bool need_omit = Inspector::is_omit_empty();
 
                         // Cast first if possible. (Original: 如果能cast就先cast)
                         if constexpr(requires{ root[name] = std::forward<InT>(base).[: item :]; }) {
@@ -224,7 +219,7 @@ namespace alib5::detail {
                             }
 
                             if(cond) {
-                                root[name] = std::move(_to_adata<cfg, child_annotations.size(), array_annotations>(std::forward<decltype(forwarded_member)>(forwarded_member), debug_logger));
+                                root[name] = std::move(_to_adata<cfg, child_annotations.size(), array_annotations>(std::forward<decltype(forwarded_member)>(forwarded_member), debug_logger, res));
                                 if constexpr(cfg.debug) if(debug_logger) [[likely]] *debug_logger << "Omitted      : " << false << "\n" << fls;
                             } else {
                                 if constexpr(cfg.debug) if(debug_logger) [[likely]] *debug_logger << "Omitted      : " << true << "\n" << fls;
