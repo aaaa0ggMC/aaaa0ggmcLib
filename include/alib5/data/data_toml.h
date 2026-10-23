@@ -69,7 +69,7 @@ namespace alib5::data {
          * @warning This function is deprecated and currently unimplemented. Calling it will trigger a panic.
          */
         [[deprecated("This function hasn't been implemented")]]
-        void ALIB5_API __internal_dump(__dump_fn fn, void* p, const dadata_t& root);
+        void ALIB5_API __internal_dump(__dump_fn fn, void* p, const dadata_t& root) const;
 
         /**
          * @brief Dumps an `AData` node to a target string container.
@@ -82,7 +82,7 @@ namespace alib5::data {
          */
         template<IsStringLike T> 
         [[deprecated("This function hasn't been implemented")]]
-        auto dump(T&& target, const dadata_t& root);
+        auto dump(T&& target, const dadata_t& root) const;
     };
 
 } // namespace alib5::data
@@ -94,7 +94,7 @@ namespace alib5::data {
 namespace alib5::data {
 
     template<IsStringLike T> 
-    inline auto TOML::dump(T&& target, const dadata_t& root) {
+    inline auto TOML::dump(T&& target, const dadata_t& root) const {
         auto fn = [](std::string_view sv, void* ag) {
             using type = std::decay_t<T>;
             type& out = *static_cast<type*>(ag);

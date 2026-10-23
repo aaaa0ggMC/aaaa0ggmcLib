@@ -149,7 +149,7 @@ namespace alib5::data {
         /**
          * @brief Internal method handling the core dump rendering logic.
          */
-        DumpResult ALIB5_API __internal_dump(__dump_fn fn, void* p, const dadata_t& root);
+        DumpResult ALIB5_API __internal_dump(__dump_fn fn, void* p, const dadata_t& root) const;
 
         /**
          * @brief Dumps an `AData` node to a target string container.
@@ -160,7 +160,7 @@ namespace alib5::data {
          * @return DumpResult Status indicator of the dump operation.
          */
         template<IsStringLike T> 
-        auto dump(T&& target, const dadata_t& root);
+        auto dump(T&& target, const dadata_t& root) const;
     };
 
 } // namespace alib5::data
@@ -172,7 +172,7 @@ namespace alib5::data {
 namespace alib5::data {
 
     template<IsStringLike T> 
-    inline auto JSON::dump(T&& target, const dadata_t& root) {
+    inline auto JSON::dump(T&& target, const dadata_t& root) const {
         auto fn = [](std::string_view sv, void* ag) {
             using type = std::decay_t<T>;
             type& out = *static_cast<type*>(ag);

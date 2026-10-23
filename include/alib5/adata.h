@@ -2,7 +2,7 @@
  * @file adata.h
  * @brief Aggregator header exposing the data structures, validators, and reflection layer. / 简单的数据结构
  * @author aaaa0ggmc
- * @date 2026/06/18
+ * @date 2026/10/23
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -13,6 +13,7 @@
 // 一些预制的policy
 #include <alib5/data/data_json.h>
 #include <alib5/data/data_toml.h>
+#include <alib5/data/data_flat.h>
 // 反射支持
 #ifdef ALIB5_ENABLE_REFLECTION
 #include <alib5/data/reflect.h>

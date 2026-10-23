@@ -54,17 +54,38 @@ namespace alib5 {
         IsStringLike<T>;
 
     /**
+     * @brief 数据解析策略概念 (从文本构建 Data)
+     * 
+     * \par Original Comments:
+     * English: Data parsing policy concept (build Data from text).
+     * Chinese: 数据解析策略概念 (从文本构建 Data)
+     */
+    template<class T, class Data> 
+    concept IsDataParser = requires(T & t, std::string_view data, Data & d) {
+        t.parse(data, d);
+    };
+
+    /**
+     * @brief 数据转储策略概念 (将 Data 渲染为文本)
+     * 
+     * \par Original Comments:
+     * English: Data dumping policy concept (render Data as text).
+     * Chinese: 数据转储策略概念 (将 Data 渲染为文本)
+     */
+    template<class T, class Data> 
+    concept IsDataDumper = requires(const T & t, std::pmr::string & dmp, const Data & cd) {
+        t.dump(dmp, cd);
+    };
+
+    /**
      * @brief Concept defining a data parsing and dumping policy.
      * 
-     * @par Original Comments:
+     * \par Original Comments:
      * English: At least requires dumping to pmr::string.
      * Chinese: 至少要求dump到pmr::string
      */
     template<class T, class Data> 
-    concept IsDataPolicy = requires(T & t, std::pmr::string & dmp, std::string_view data, Data & d, const Data & cd) {
-        t.parse(data, d);
-        t.dump(dmp, cd);
-    };
+    concept IsDataPolicy = IsDataParser<T, Data> && IsDataDumper<T, Data>;
 
     /**
      * @brief Defines operations for merging data nodes.
@@ -707,7 +728,7 @@ namespace alib5 {
         }
 
     public:
-        inline std::pmr::memory_resource* get_allocator() { return allocator; }
+        inline std::pmr::memory_resource* get_allocator() const { return allocator; }
 
         template<class T> T& set();
         auto& set_null() { return set<std::monostate>(); }
@@ -964,34 +985,34 @@ namespace alib5 {
             DiffFn&& fn = __diff__default
         ) const;
 
-        template<IsDataPolicy<BasicAData> DataPolicy = data::JSON> 
+        template<IsDataParser<BasicAData> DataPolicy = data::JSON> 
         auto load_from_memory(std::string_view data, DataPolicy&& parser = DataPolicy()) {
             return std::forward<DataPolicy>(parser).parse(data, *this);
         }
 
-        template<IsDataPolicy<BasicAData> DataPolicy = data::JSON> 
+        template<IsDataParser<BasicAData> DataPolicy = data::JSON> 
         auto load_from_entry(io::FileEntry entry, DataPolicy&& parser = DataPolicy()) {
             return load_from_memory(entry.read(), std::forward<DataPolicy>(parser));
         }
 
-        template<IsDataPolicy<BasicAData> DataPolicy = data::JSON> 
+        template<IsDataParser<BasicAData> DataPolicy = data::JSON> 
         auto load_from_file(std::string_view path, DataPolicy&& parser = DataPolicy()) {
             return load_from_entry(io::load_entry(path, false), std::forward<DataPolicy>(parser));
         }
 
-        template<IsDataPolicy<BasicAData> Dumper = data::JSON, class T> 
+        template<IsDataDumper<BasicAData> Dumper = data::JSON, class T> 
         auto dump(T& target, Dumper&& dumper = Dumper()) const {
             return std::forward<Dumper>(dumper).dump(target, *this);
         }
 
-        template<IsDataPolicy<BasicAData> Dumper = data::JSON> 
+        template<IsDataDumper<BasicAData> Dumper = data::JSON> 
         auto dump_to_string(Dumper&& dumper = Dumper(), std::pmr::memory_resource* res = ALIB5_DEFAULT_MEMORY_RESOURCE) const {
             std::pmr::string str(res);
             dump(str, std::forward<Dumper>(dumper));
             return str;
         }
 
-        template<IsDataPolicy<BasicAData> Dumper = data::JSON> 
+        template<IsDataDumper<BasicAData> Dumper = data::JSON> 
         auto dump_to_entry(const io::FileEntry& entry, Dumper&& dumper = Dumper(), std::pmr::memory_resource* res = ALIB5_DEFAULT_MEMORY_RESOURCE) const {
             std::pmr::string str(res);
             auto val = dump(str, std::forward<Dumper>(dumper));
@@ -999,12 +1020,12 @@ namespace alib5 {
             return val;
         }       
 
-        template<IsDataPolicy<BasicAData> Dumper = data::JSON> 
+        template<IsDataDumper<BasicAData> Dumper = data::JSON> 
         auto dump_to_file(std::string_view file_path, Dumper&& dumper = Dumper(), std::pmr::memory_resource* res = ALIB5_DEFAULT_MEMORY_RESOURCE) const {
             return dump_to_entry(io::load_entry(file_path, false), std::forward<Dumper>(dumper), res);
         }
 
-        template<IsDataPolicy<BasicAData> Dumper = data::JSON>
+        template<IsDataDumper<BasicAData> Dumper = data::JSON>
         auto str(Dumper&& dmp = Dumper()) const {
             return dump_to_string(std::forward<Dumper>(dmp));
         }

@@ -61,7 +61,7 @@ bool TOML::parse(std::string_view data,dadata_t & node){
     return true;
 }
 
-void ALIB5_API TOML::__internal_dump(__dump_fn fn,void * p,const dadata_t & root){
+void ALIB5_API TOML::__internal_dump(__dump_fn fn,void * p,const dadata_t & root) const {
     bool im_lazy_and_dont_want_to_implement_this_useless_feature_now = true;
     panic_if(im_lazy_and_dont_want_to_implement_this_useless_feature_now,"TOML Dump is forbidden.");
 }
