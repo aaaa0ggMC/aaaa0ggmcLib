@@ -3,7 +3,7 @@
  * @brief Tree-routed command-line interpreter with options, toggles, prefixes and help generator.
  * 简单的命令行解释器
  * @author aaaa0ggmc
- * @date 2026/06/18
+ * @date 2026/10/23
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -62,11 +62,25 @@ namespace alib5{
             detail::TransparentStringEqual
         > descriptions;
 
+        /// 构造命令解释器,所有容器走指定的内存池
+        Command(std::pmr::memory_resource * __a = ALIB5_DEFAULT_MEMORY_RESOURCE):
+        parser(__a),
+        router(__a),
+        registered_options(__a),
+        registered_prefixes(__a),
+        defaults(__a),
+        default_values(__a),
+        descriptions(__a){}
+
         struct CommandInput{
             bool main;
             size_t depth;
             std::pmr::vector<std::pmr::unordered_set<std::string_view>> & opts;
             std::pmr::vector<std::pmr::unordered_map<std::string_view,pvalue_t>> & prefixes;
+            /// 根层(第一个路由 token 之前)的开关,当前层级缺席时回退查找
+            std::pmr::unordered_set<std::string_view> & root_opts;
+            /// 根层(第一个路由 token 之前)的选项,当前层级缺席时回退查找
+            std::pmr::unordered_map<std::string_view,pvalue_t> & root_prefixes;
             std::pmr::unordered_map<std::string_view, pvalue_t> & defaults;
             std::pmr::unordered_map<
                 std::pmr::string,
@@ -82,6 +96,7 @@ namespace alib5{
             ALIB5_API std::string_view validate(const std::unordered_set<std::string_view> & allow) const ALIB5_NOEXCEPT;
 
             /// 获取value,depth为层次,小于0定位当前层级,大于最大层次返回pvalue_t(false)(invalid)
+            /// 当前层级缺席时回退到根层(第一个路由 token 之前的选项)
             ALIB5_API pvalue_t get(std::string_view d,int depth = -1) const ALIB5_NOEXCEPT;
 
             /// 获取更加多层次的数据,返回对应数值以及找到的对应层级
@@ -105,7 +120,14 @@ namespace alib5{
             }
 
             inline bool check(std::string_view d,int depth = -1) const ALIB5_NOEXCEPT{
-                if(depth < 0)depth = this->depth;
+                if(depth < 0){
+                    // 近者优先: 当前层 -> 更浅层 -> 根层(第一个路由 token 之前的开关)
+                    // 与 alib6 的跨层可见语义对齐
+                    for(int i = static_cast<int>(this->depth);i >= 0;--i){
+                        if(i < opts.size() && opts[i].find(d) != opts[i].end())return true;
+                    }
+                    return root_opts.find(d) != root_opts.end();
+                }
                 if(depth >= opts.size())return false;
                 return opts[depth].find(d) != opts[depth].end();
             }
@@ -159,6 +181,8 @@ namespace alib5{
         
     private:
         size_t dispatch_max_id {0};
+        /// 已遇到 "--"：其后的 token 一律是位置参数，不再解析选项/开关
+        bool opt_terminated {false};
 
         /// 实际上我们的analyser用不到depth_analysers,因为是线性的直接搞下去就行了
         panalyser_t ALIB5_API judge_fn(pcursor_t * cursor,std::pmr::unordered_set<std::string_view> & o,std::pmr::unordered_map<std::string_view,pvalue_t> & p);

@@ -1,4 +1,5 @@
 #include <alib5/acommand.h>
+#include <algorithm>
 
 using namespace alib5;
 
@@ -9,21 +10,46 @@ std::string_view Command::CommandInput::validate(const std::unordered_set<std::s
     for(auto [k,v] : prefixes[depth]){
         if(allow.find(k) == allow.end())return k;
     }
+    // 根层选项同样要过校验
+    for(auto v : root_opts){
+        if(allow.find(v) == allow.end())return v;
+    }
+    for(auto [k,v] : root_prefixes){
+        if(allow.find(k) == allow.end())return k;
+    }
     return "";
 }
 
 pvalue_t Command::CommandInput::get(std::string_view d,int depth) const ALIB5_NOEXCEPT{
-    if(depth < 0)depth = this->depth;
-    if(depth >= prefixes.size())return false;
-    auto it = prefixes[depth].find(d);
-    if(it != prefixes[depth].end())return it->second;
-    // 如果只是检测option的话
-    if(opts[depth].contains(d)){
-        auto it3 = defaults.find(d);
-        if(it3 != defaults.end())return it3->second;
-        return "";
+    auto lookup = [&](int layer) -> pvalue_t{
+        if(layer >= prefixes.size())return false;
+        auto it = prefixes[layer].find(d);
+        if(it != prefixes[layer].end())return it->second;
+        // 如果只是检测option的话
+        if(layer < opts.size() && opts[layer].contains(d)){
+            auto it3 = defaults.find(d);
+            if(it3 != defaults.end())return it3->second;
+            return "";
+        }
+        return false;
+    };
+
+    if(depth < 0){
+        // 近者优先: 当前层 -> 更浅层 -> 根层(第一个路由 token 之前的选项)
+        // 与 alib6 的跨层可见语义对齐
+        for(int i = static_cast<int>(this->depth);i >= 0;--i){
+            if(auto val = lookup(i))return val;
+        }
+        auto it = root_prefixes.find(d);
+        if(it != root_prefixes.end())return it->second;
+        if(root_opts.contains(d)){
+            auto it3 = defaults.find(d);
+            if(it3 != defaults.end())return it3->second;
+            return "";
+        }
+        return false;
     }
-    return false;
+    return lookup(depth);
 }
 
 std::pmr::vector<Command::CommandOutput> Command::__dispatch(bool rm){
@@ -31,18 +57,90 @@ std::pmr::vector<Command::CommandOutput> Command::__dispatch(bool rm){
     std::pmr::vector<std::pmr::unordered_map<std::string_view,pvalue_t>> find_prefixes { ALIB5_DEFAULT_MEMORY_RESOURCE };
     std::pmr::vector<CommandOutput> cs ( ALIB5_DEFAULT_MEMORY_RESOURCE );
 
+    opt_terminated = false;
+
+    // 根层（第一个路由 token 之前）的选项/开关，如 `prog -j -i /x mods list`。
+    // Router::match 只在每个路由 token 之后才调用 judge_fn，根节点此前没有这一步，
+    // 导致前置选项把整条路由挤成 remains。这里单独收集，避免打乱各层级与 depth 的对应关系。
+    std::pmr::unordered_set<std::string_view> root_opts(parser.resource);
+    std::pmr::unordered_map<std::string_view,pvalue_t> root_prefixes(parser.resource);
+    panalyser_t ana = parser.analyse();
+    {
+        size_t i = rm ? 1 : 0;
+        while(i < ana.inputs.size()){
+            const std::string_view tok = ana.inputs[i];
+            if(tok == "--"){
+                ana.inputs.erase(ana.inputs.begin() + static_cast<std::ptrdiff_t>(i));
+                opt_terminated = true;
+                break;
+            }
+            bool matched = false;
+            for(auto & v : registered_prefixes){
+                if(!tok.starts_with(v))continue;
+                if(tok.size() > v.size() && tok[v.size()] != '=')continue;
+                size_t eat = 1;
+                if(tok.size() > v.size()){
+                    root_prefixes.emplace(v,pvalue_t(tok.substr(v.size() + 1)));
+                }else if(i + 1 < ana.inputs.size()){
+                    root_prefixes.emplace(v,pvalue_t(ana.inputs[i + 1]));
+                    eat = 2;
+                }else{
+                    root_prefixes.emplace(v,pvalue_t(false));
+                }
+                ana.inputs.erase(
+                    ana.inputs.begin() + static_cast<std::ptrdiff_t>(i),
+                    ana.inputs.begin() + static_cast<std::ptrdiff_t>(i + eat)
+                );
+                matched = true;
+                break;
+            }
+            if(!matched){
+                if(auto it1 = registered_options.find(tok);it1 != registered_options.end()){
+                    root_opts.emplace(*it1);
+                    ana.inputs.erase(ana.inputs.begin() + static_cast<std::ptrdiff_t>(i));
+                    matched = true;
+                }
+            }
+            // 第一个非选项 token（路由名/位置参数）：预扫描结束
+            if(!matched)break;
+        }
+    }
+
     Router::DispatchResult result = router.match<
         {.analyser = false}
-    >(parser,
-    [&](pcursor_t * p){
-        return judge_fn(p,find_opts.emplace_back(
-            std::move(std::pmr::unordered_set<std::string_view>(ALIB5_DEFAULT_MEMORY_RESOURCE))
-        ),find_prefixes.emplace_back(
-            std::move(std::pmr::unordered_map<std::string_view,pvalue_t>(ALIB5_DEFAULT_MEMORY_RESOURCE))
-        ));
-    },
-    [&](panalyser_t * ana){
-        std::pmr::unordered_set<std::string_view> * last_opts;
+    >(
+        std::move(ana),
+        [&](pcursor_t * p){
+            return judge_fn(p,find_opts.emplace_back(
+                std::move(std::pmr::unordered_set<std::string_view>(ALIB5_DEFAULT_MEMORY_RESOURCE))
+            ),find_prefixes.emplace_back(
+                std::move(std::pmr::unordered_map<std::string_view,pvalue_t>(ALIB5_DEFAULT_MEMORY_RESOURCE))
+            ));
+        },
+        [&](panalyser_t * ana){
+            // remains 里的选项提取：已终止则整体跳过；否则只处理第一个 "--" 之前的部分，
+            // "--" 自身移除，其后的 token 原样保留为位置参数。inputs[0] 是占位的 "--REMAINS--"。
+            if(opt_terminated)return;
+            std::pmr::vector<std::string_view> tail(parser.resource);
+            bool had_dashdash = false;
+            {
+                auto it = std::find(ana->inputs.begin() + 1,ana->inputs.end(),std::string_view("--"));
+                if(it != ana->inputs.end()){
+                    had_dashdash = true;
+                    tail.assign(it + 1,ana->inputs.end());
+                    ana->inputs.erase(it,ana->inputs.end());
+                }
+            }
+            struct TailRestore{
+                panalyser_t * a;
+                std::pmr::vector<std::string_view> * t;
+                bool on;
+                ~TailRestore(){
+                    if(on)a->inputs.insert(a->inputs.end(),t->begin(),t->end());
+                }
+            } restore{ana,&tail,had_dashdash};
+
+            std::pmr::unordered_set<std::string_view> * last_opts;
         std::pmr::unordered_map<std::string_view,pvalue_t> * last_pfx;
         
         if(find_opts.size())last_opts = &find_opts.back();
@@ -99,6 +197,8 @@ std::pmr::vector<Command::CommandOutput> Command::__dispatch(bool rm){
                     i,
                     find_opts,
                     find_prefixes,
+                    root_opts,
+                    root_prefixes,
                     defaults,
                     result.keys,
                     result.remains,
@@ -123,6 +223,15 @@ panalyser_t Command::judge_fn(pcursor_t * cursor,std::pmr::unordered_set<std::st
         /// 这个流程意味着如果你想要prefix有默认值
         /// 可以往opt和prefix中塞入同样的字符串
         bool fnd = false;
+
+        // 0. "--" 终止符：吞掉它，此后（含更深的路由层与 remains）不再解析选项/开关
+        if(opt_terminated)break;
+        if(nval.data == "--"){
+            cursor->next();
+            opt_terminated = true;
+            break;
+        }
+
         for(auto & v : registered_prefixes){
             if(nval.data.starts_with(v)){
                 if(nval.data.size() > v.size()  && nval.data[v.size()] != '='){
