@@ -3,7 +3,7 @@
  * @brief StreamedContext template providing << chaining for log output with compile-time injection of write_to_log. / 流式输出处控制，主持write_to_log(类函数&全局函数)编译期注入
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
  * @version 0.1
- * @date 2026/06/18
+ * @date 2026/10/23
  *
  * @copyright Copyright(c)2025 aaaa0ggmc
  *
@@ -15,6 +15,7 @@
 #include <alib5/log/base_msg.h>
 #include <alib5/log/base_config.h>
 #include <alib5/log/manipulator.h>
+#include <alib5/log/fastfmt.h>
 #include <alib5/adebug.h>
 #include <format>
 
@@ -202,7 +203,8 @@ namespace alib5{
         }
 
         /// @brief Formats a GoUniversal value via the current format string (or "{}"). 格式化基础类型
-        template<GoUniversal T>
+        /// @note CanForward 优先（与 alib6 一致）：同时满足两者时走 write_to_log，避免重载歧义
+        template<GoUniversal T> requires(!CanForward<T>)
         StreamedContext&& operator<<(T && t) && {
             return std::move(*this).template write<T>(std::forward<T>(t));
         }
