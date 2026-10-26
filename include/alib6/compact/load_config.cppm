@@ -62,9 +62,6 @@ namespace alib6::compact_detail {
 }
 
 export namespace alib6 {
-
-    // ==================== 口味 1：出参 + Result ====================
-
     /**
      * @brief 已解析数据树 -> 强类型配置 T
      * @note 生成/编译 Schema 失败（alib6 自身 BUG）直接 panic
@@ -170,8 +167,6 @@ export namespace alib6 {
         }
         return load_config_from_entry<T, DataParser>(entry, in, allocator, ignore_missing);
     }
-
-    // ==================== 口味 2：返回 T + ErrorWrapper ====================
 
     /**
      * @brief 已解析数据树 -> 强类型配置 T（失败时返回默认值并上报）
