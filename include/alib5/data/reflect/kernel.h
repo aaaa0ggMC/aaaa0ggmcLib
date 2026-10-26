@@ -47,6 +47,24 @@ namespace alib5 {
         template<class T> inline constexpr bool is_map_like_v = IsMapLike<std::decay_t<T>>;
 
         /**
+         * @brief Detect optional-like types (std::optional and friends).
+         *
+         * @note alib6 parity (`detail::refl::IsOptional`). Must stay ahead of the
+         * sequence/map/class probes: `std::optional<T>` exposes neither `value_type`
+         * (in the container sense) nor a usable `size()/[0]`, so it used to fall through
+         * to the reflection branch and either hit libstdc++'s internal `_M_payload`
+         * member or trip the "Unsupported Structure" static_assert.
+         */
+        template<class T>
+        concept IsOptional = requires(T t) {
+            typename T::value_type;
+            { t.has_value() } -> std::convertible_to<bool>;
+            { *t } -> std::same_as<typename T::value_type&>;
+        };
+
+        template<class T> inline constexpr bool is_optional_v = IsOptional<std::decay_t<T>>;
+
+        /**
          * @brief Configuration for converting from AData.
          */
         struct FromADataConfig {

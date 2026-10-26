@@ -2,7 +2,7 @@
  * @file linear_storage.h
  * @brief Linear storage backed by a vector with a free list and monotonic bitset. / 线性存储类，目前使用vector，后期可以变成sparse_set啥的
  * @author aaaa0ggmc
- * @date 2026/07/28
+ * @date 2026/10/26
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -11,6 +11,7 @@
 #include <alib5/autil.h>
 #include <alib5/adebug.h>
 #include <limits>
+#include <optional>
 #include <vector>
 #include <bit>
 #include <memory_resource>
@@ -81,13 +82,36 @@ namespace alib5::ecs::detail{
         }
 
         /**
-         * @brief Set the bit at the given position.
+         * @brief Read the bit at the given position.
+         * @return 是否位置 / bit value at the position
+         * @par Original Comment:
+         * 获取对应位置数据的内容
+         * @note alib6 parity: out-of-range reads return false instead of indexing past
+         * the word vector (which is UB once the bitset has not been grown yet).
+         */
+        inline bool get(size_t pos) const {
+            size_t base = pos / data_size;
+            if(base >= mask.size())return false;
+            size_t offset = pos % data_size;
+
+            return (mask[base] >> offset) & 0x1;
+        }
+
+        /// @brief Alias of get() kept for alib6 API parity.
+        inline bool test(size_t pos) const {
+            return get(pos);
+        }
+
+        /**
+         * @brief Set the bit at the given position, growing the word vector when needed.
          * @par Original Comment:
          * 置位对应元素的位置
+         * @note alib6 parity: `set()` auto-grows, so removing an element that is beyond the
+         * current bitset capacity cannot corrupt memory.
          */
         inline void set(size_t pos){
-            panic_debug(get_ecount(pos) > mask.size(),"Array out of bounds!");
             size_t base = pos / data_size;
+            if(base >= mask.size())ensure(pos + 1);
             size_t offset = pos % data_size;
 
             mask[base] |= ((store_t)1 << offset);
@@ -99,25 +123,106 @@ namespace alib5::ecs::detail{
          * 重置对应位置的元素
          */
         inline void reset(size_t pos){
-            panic_debug(get_ecount(pos) > mask.size(),"Array out of bounds!");
             size_t base = pos / data_size;
+            if(base >= mask.size())return;
             size_t offset = pos % data_size;
 
             mask[base] &= ~((store_t)1 << offset);
         }
 
-        /**
-         * @brief Read the bit at the given position.
-         * @return 是否位置 / bit value at the position
-         * @par Original Comment:
-         * 获取对应位置数据的内容
-         */
-        inline bool get(size_t pos){
-            panic_debug(get_ecount(pos) > mask.size(),"Array out of bounds!");
-            size_t base = pos / data_size;
-            size_t offset = pos % data_size;
+        /// @brief Count bits set to 1 (hardware popcount). / 统计置1的位数量
+        inline size_t count_1() const {
+            size_t total = 0;
+            for(auto word : mask) total += static_cast<size_t>(std::popcount(word));
+            return total;
+        }
 
-            return (mask[base] >> offset) & 0x1;
+        /// @brief Count bits set to 0 within the first total_bits positions. / 统计置0的位数量
+        inline size_t count_0(size_t total_bits) const {
+            if(total_bits == 0)return 0;
+            size_t ones = count_1();
+            return total_bits > ones ? total_bits - ones : 0;
+        }
+
+        /// @brief Find the first set bit at or after start_pos (nullopt when none). / 查找下一个置1位
+        inline std::optional<size_t> find_next_1(size_t start_pos) const {
+            size_t word_idx = start_pos / data_size;
+            if(word_idx >= mask.size())return std::nullopt;
+
+            size_t offset = start_pos % data_size;
+            store_t current_word = mask[word_idx] & (~store_t(0) << offset);
+
+            while(true){
+                if(current_word){
+                    return word_idx * data_size + static_cast<size_t>(std::countr_zero(current_word));
+                }
+                ++word_idx;
+                if(word_idx >= mask.size())break;
+                current_word = mask[word_idx];
+            }
+            return std::nullopt;
+        }
+
+        /// @brief Find the first zero bit at or after start_pos, bounded by max_elements. / 查找下一个置0位
+        inline std::optional<size_t> find_next_0(size_t start_pos,size_t max_elements) const {
+            if(start_pos >= max_elements)return std::nullopt;
+            size_t word_idx = start_pos / data_size;
+            if(word_idx >= mask.size())return std::nullopt;
+
+            size_t offset = start_pos % data_size;
+            store_t current_word = (~mask[word_idx]) & (~store_t(0) << offset);
+
+            while(true){
+                if(current_word){
+                    size_t pos = word_idx * data_size + static_cast<size_t>(std::countr_zero(current_word));
+                    if(pos < max_elements)return pos;
+                    return std::nullopt;
+                }
+                ++word_idx;
+                if(word_idx >= mask.size() || word_idx * data_size >= max_elements)break;
+                current_word = ~mask[word_idx];
+            }
+            return std::nullopt;
+        }
+
+        /// @brief Fast walk over set bits, calling func(position). / 快速遍历置1的位
+        inline void for_each_1(auto && func,size_t max_elements = SIZE_MAX){
+            size_t base = 0;
+            for(auto t : mask){
+                if(!t){
+                    base += data_size;
+                    continue;
+                }
+                auto w = t;
+                while(w){
+                    size_t offset = std::countr_zero(w);
+                    size_t pos = base + offset;
+                    if(pos >= max_elements)return;
+                    func(pos);
+                    w &= w - 1;
+                }
+                base += data_size;
+            }
+        }
+
+        /// @brief Fast walk over zero bits, calling func(position). / 快速遍历置0的位
+        inline void for_each_0(auto && func,size_t max_elements = SIZE_MAX){
+            size_t base = 0;
+            for(auto t : mask){
+                auto inverted = ~t;
+                if(!inverted){
+                    base += data_size;
+                    continue;
+                }
+                while(inverted){
+                    size_t offset = std::countr_zero(inverted);
+                    size_t pos = base + offset;
+                    if(pos >= max_elements)return;
+                    func(pos);
+                    inverted &= inverted - 1;
+                }
+                base += data_size;
+            }
         }
 
         /**
@@ -254,9 +359,40 @@ namespace alib5::ecs::detail{
         inline size_t size() const {return data.size();}
         /// 获取当前是否为空 / return whether the storage is empty
         inline bool empty() const {return data.empty();}
+        /// 获取底层容器容量 / return the capacity of the backing container
+        inline size_t capacity() const {return data.capacity();}
 
-        /// 清除当前容器 / clear all stored data and reset free list / bits
+        /**
+         * @brief Number of slots currently holding live elements.
+         * @par Original Comment:
+         * 当前有效存储的元素个数 (总槽位 - 空闲槽位)
+         * @note alib6 parity: derived from `data.size() - free_elements.size()` so it stays
+         * correct after slot reuse instead of relying on a bitset popcount.
+         */
+        inline size_t occupied_count() const {
+            return data.size() >= free_elements.size() ? data.size() - free_elements.size() : 0;
+        }
+
+        /// @brief Number of slots currently on the free list. / 空闲槽位数量
+        inline size_t free_count() const {return free_elements.size();}
+
+        /// @brief Whether the slot at index is occupied. / 对应槽位是否被占用
+        inline bool is_occupied(size_t index) const {
+            return index < data.size() && !available_bits.get(index);
+        }
+
+        /// @brief Whether the slot at index is free. / 对应槽位是否空闲
+        inline bool is_free(size_t index) const {
+            return index < data.size() && available_bits.get(index);
+        }
+
+        /// @brief 清除当前容器 / clear all stored data and reset free list / bits
+        /// @note alib6 parity: elements declaring d_cleanup() get the hook invoked before the
+        /// backing container is wiped, otherwise auxiliary resources silently leak.
         inline void clear(){
+            if constexpr(NeedDataCleanup<T>){
+                for_each([&](T & item){ item.d_cleanup(); });
+            }
             // 清除数据，这里是假装回到初始状态
             data.clear();
             available_bits.mask.clear();
@@ -416,8 +552,12 @@ namespace alib5::ecs::detail{
          * @param index 数据的位置序号 / index to remove
          * @par Original Comment:
          * 移除对应序号的数据
+         * @note alib6 parity: the bounds check is a release-safe `panic_if`, not a `panic_debug`
+         * that compiles away under NDEBUG. `Entity::null()` (index SIZE_MAX) used to run straight
+         * into `available_bits.get()` past the word vector and push a bogus free-list entry.
          */
         inline void remove(size_t index){
+            panic_if(index >= data.size(),"LinearStorage::remove index out of bounds!");
             if(available_bits.get(index)){
                 panic_debug(true,"Double free a storage!");
                 return;

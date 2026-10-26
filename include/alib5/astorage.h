@@ -13,9 +13,11 @@
 
 #include <alib5/autil.h>
 #include <alib5/adebug.h>
-#include <limits>
-#include <vector>
+#include <algorithm>
 #include <bit>
+#include <limits>
+#include <optional>
+#include <vector>
 #include <memory_resource>
 
 namespace alib5::storage {
@@ -76,26 +78,84 @@ namespace alib5::storage {
 
         /// @brief Set the bit at @p pos.
         inline void set(size_t pos) {
-            panic_debug(get_ecount(pos) > mask.size(), "MonoBitSet::set out of bounds!");
             size_t base = pos / data_size;
+            if (base >= mask.size()) ensure(pos + 1);
             size_t offset = pos % data_size;
             mask[base] |= (store_t(1) << offset);
         }
 
         /// @brief Reset (clear) the bit at @p pos.
         inline void reset(size_t pos) {
-            panic_debug(get_ecount(pos) > mask.size(), "MonoBitSet::reset out of bounds!");
             size_t base = pos / data_size;
+            if (base >= mask.size()) return;
             size_t offset = pos % data_size;
             mask[base] &= ~(store_t(1) << offset);
         }
 
         /// @brief Read the bit at @p pos.
         inline bool get(size_t pos) const {
-            panic_debug(get_ecount(pos) > mask.size(), "MonoBitSet::get out of bounds!");
             size_t base = pos / data_size;
+            if (base >= mask.size()) return false;
             size_t offset = pos % data_size;
             return (mask[base] >> offset) & 0x1;
+        }
+
+        /// @brief Alias of get(), kept for alib6 API parity.
+        inline bool test(size_t pos) const { return get(pos); }
+
+        /// @brief Count the bits set to 1 (hardware popcount).
+        inline size_t count_1() const {
+            size_t total = 0;
+            for (auto word : mask) total += static_cast<size_t>(std::popcount(word));
+            return total;
+        }
+
+        /// @brief Count the bits set to 0 within the first @p total_bits positions.
+        inline size_t count_0(size_t total_bits) const {
+            if (total_bits == 0) return 0;
+            size_t ones = count_1();
+            return total_bits > ones ? total_bits - ones : 0;
+        }
+
+        /// @brief Find the first set bit at or after @p start_pos (nullopt when none).
+        inline std::optional<size_t> find_next_1(size_t start_pos) const {
+            size_t word_idx = start_pos / data_size;
+            if (word_idx >= mask.size()) return std::nullopt;
+
+            size_t offset = start_pos % data_size;
+            store_t current_word = mask[word_idx] & (~store_t(0) << offset);
+
+            while (true) {
+                if (current_word) {
+                    return word_idx * data_size + static_cast<size_t>(std::countr_zero(current_word));
+                }
+                ++word_idx;
+                if (word_idx >= mask.size()) break;
+                current_word = mask[word_idx];
+            }
+            return std::nullopt;
+        }
+
+        /// @brief Find the first zero bit at or after @p start_pos, bounded by @p max_elements.
+        inline std::optional<size_t> find_next_0(size_t start_pos, size_t max_elements) const {
+            if (start_pos >= max_elements) return std::nullopt;
+            size_t word_idx = start_pos / data_size;
+            if (word_idx >= mask.size()) return std::nullopt;
+
+            size_t offset = start_pos % data_size;
+            store_t current_word = (~mask[word_idx]) & (~store_t(0) << offset);
+
+            while (true) {
+                if (current_word) {
+                    size_t pos = word_idx * data_size + static_cast<size_t>(std::countr_zero(current_word));
+                    if (pos < max_elements) return pos;
+                    return std::nullopt;
+                }
+                ++word_idx;
+                if (word_idx >= mask.size() || word_idx * data_size >= max_elements) break;
+                current_word = ~mask[word_idx];
+            }
+            return std::nullopt;
         }
 
         /// @brief Walk every bit (0 and 1) up to @p max_elements, calling func(index, bit_value).
@@ -187,16 +247,27 @@ namespace alib5::storage {
         inline size_t capacity() const { return data.capacity(); }
         inline bool empty() const { return data.empty(); }
 
+        /**
+         * @brief Number of slots currently holding live elements (total slots minus free slots).
+         *
+         * alib6 parity: `occupied_count()` is derived from `data.size() - free_elements.size()`,
+         * so it stays correct after slot reuse instead of relying on bitset popcount.
+         */
+        inline size_t occupied_count() const {
+            return data.size() >= free_elements.size() ? data.size() - free_elements.size() : 0;
+        }
+
+        /// @brief Number of slots currently sitting on the free list.
+        inline size_t free_count() const { return free_elements.size(); }
+
         /// @brief Check whether the slot at @p index is occupied (not free).
         inline bool is_occupied(size_t index) const {
-            return index < available_bits.mask.size() * MonoBitSet::data_size
-                && !available_bits.get(index);
+            return index < data.size() && !available_bits.get(index);
         }
 
         /// @brief Check whether the slot at @p index is free.
         inline bool is_free(size_t index) const {
-            return index < available_bits.mask.size() * MonoBitSet::data_size
-                && available_bits.get(index);
+            return index < data.size() && available_bits.get(index);
         }
 
         inline reference operator[](size_t index) {
@@ -221,7 +292,17 @@ namespace alib5::storage {
 
         //// Lifecycle ////
 
+        /**
+         * @brief Drop every element, releasing the storage back to its initial state.
+         *
+         * Mirrors alib6 `FreelistLinearStorage::clear()`: elements that declare
+         * `d_cleanup()` get the hook invoked before the backing container is wiped,
+         * otherwise user-side auxiliary resources would silently leak.
+         */
         inline void clear() {
+            if constexpr (NeedDataCleanup<T>) {
+                for_each([&](T& item) { item.d_cleanup(); });
+            }
             data.clear();
             available_bits.mask.clear();
             free_elements.clear();
@@ -271,13 +352,18 @@ namespace alib5::storage {
          * @brief Call func on every occupied slot.
          *
          * Uses MonoBitSet::for_each_0 because available_bits marks free slots as 1,
-         * so occupied slots are the zero bits.
+         * so occupied slots are the zero bits. Supports both `func(T&)` and
+         * `func(usize index, T&)` signatures (alib6 parity).
          */
         template<FuncForEachable<T> F>
         void for_each(F&& func) {
             available_bits.for_each_0([&](size_t pos) {
                 if (pos >= size()) return;
-                func((*this)[pos]);
+                if constexpr (requires { func(pos, (*this)[pos]); }) {
+                    func(pos, (*this)[pos]);
+                } else {
+                    func((*this)[pos]);
+                }
             }, size());
         }
 
@@ -324,8 +410,16 @@ namespace alib5::storage {
 
         //// Element removal ////
 
-        /// @brief Mark the slot at @p index as free, invoking d_cleanup() if present.
+        /**
+         * @brief Mark the slot at @p index as free, invoking d_cleanup() if present.
+         *
+         * @note alib6 parity: the bounds check is a release-safe `panic_if`, not a
+         * `panic_debug` that compiles away under NDEBUG. An out-of-range index used to
+         * read `available_bits.get(index)` past the bitset words (UB) and then push a
+         * bogus entry onto the free list.
+         */
         inline void remove(size_t index) {
+            panic_if(index >= data.size(), "FreelistLinearStorage::remove index out of bounds!");
             if (available_bits.get(index)) {
                 panic_debug(true, "Double free in storage at index!");
                 return;

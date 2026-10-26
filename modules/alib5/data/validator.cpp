@@ -36,6 +36,12 @@ static std::pair<bool,Validator::Node::TypeRestrict> simp_validate_type(const da
     }
     if(node.type_restrict == RNone)return {true,ext != RNone ? ext : data_type};
 
+    // alib6 parity: RValue 是"任意标量"通配，只要节点本身是 value 即视为匹配。
+    // 旧实现漏了这个分支，导致 schema 写 "TYPE VALUE" 时任何标量数据都判不中。
+    if(node.type_restrict == RValue && doc.is_value()){
+        return {true,ext != RNone ? ext : data_type};
+    }
+
     if(data_type == node.type_restrict){
         return { true , data_type};
     }else if(ext == node.type_restrict){
@@ -262,6 +268,13 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
                     if(result.enable_missing)result.missing_validate(method.method);
                 }
             }
+            // alib6 parity: 自定义 VALIDATE 返回 false 必须让整次校验失败。
+            // 旧实现只置了局部 fail 就往下走，validate() 仍旧返回 true，
+            // 调用方拿到"校验通过"的假象。
+            if(fail){
+                success = false;
+                continue;
+            }
         }
 
         } // end of !relaxed_missing
@@ -279,9 +292,18 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
                 ++depth;
                 frames.emplace_back(nullptr,nullptr);
                 for(size_t i = 0;i < arr.size();++i){
-                    // 在tuple中理论上是不会出现这个问题的
+                    // alib6 parity: 数据比 schema 的 TUPLE 规则长时直接 break 并报错，
+                    // 不再 panic("不该运行到这里的")——panic 会让整个进程 abort，
+                    // 而长度不匹配本该是一次普通的 validation 失败。
                     [[unlikely]] if(i >= n->array_subs.size()){
-                        panic("不该运行到这里的");
+                        if(result.enable_string_errors)result.record_error(
+                            "{} : Expected tuple size [{},{}],got {}",
+                            get_vitree(),
+                            n->min_length.to<std::string>(),
+                            n->max_length.to<std::string>(),
+                            arr.size()
+                        );
+                        success = false;
                         break;
                     }
                     // 如果arr[i]为NULL并且array_subs[i]存在默认值,那么填充

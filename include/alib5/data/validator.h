@@ -374,9 +374,12 @@ namespace alib5 {
 
         /**
          * @brief Helper wrapper that executes validation and returns the embedded Result object.
+         * @note alib6 parity: the Result is built with this Validator's allocator.
+         * 旧实现用默认 memory resource 构造 Result，绕过了调用方注入的分配器，
+         * 让 PMR 隔离场景把错误字符串漏到全局堆上。
          */
         inline Result validate(dadata_t& doc, bool ignore_missing = false) {
-            Result r;
+            Result r(allocator);
             validate(doc, r, ignore_missing);
             return r;
         } 

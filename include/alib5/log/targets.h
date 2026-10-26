@@ -146,13 +146,21 @@ namespace alib5{
             std::string currently_open;
             bool need_close {true};
 
+            /**
+             * @brief Open (or reopen) the target file for appending.
+             * @note alib6 parity: the mode is `"a"`, not `"w"`. `"w"` truncates the file on
+             * every open, so a logger that re-opens (or two File targets sharing a path)
+             * silently destroys earlier log content.
+             * @note 判空：`write`/`flush` 现在对 `file == nullptr` 安全早退，
+             * 不再解引用空指针。
+             */
             inline void open_file(std::string_view fp){
                 if(file){
                     if(need_close)fclose(file);
                     file = nullptr;
                 }
-                currently_open = fp; 
-                file = fopen(currently_open.c_str(),"w");
+                currently_open = fp;
+                file = fopen(currently_open.c_str(),"a");
                 panicf_debug(!file,"Cannot open file {}!",fp);
             }
 
@@ -166,17 +174,19 @@ namespace alib5{
             }
 
             inline void write(LogMsg & msg) override{
+                if(!file)return;
                 auto p = msg.gen_composed();
                 fwrite(p.data(),sizeof(decltype(p)::value_type),p.size(),file);
             }
 
             inline void flush() override{
-                fflush(file);
+                if(file)fflush(file);
             }
 
             inline void close() override{
                 if(need_close && file){
                     fclose(file);
+                    file = nullptr;
                 }
             }
         };
@@ -258,17 +268,30 @@ namespace alib5{
                 if(f)fflush(f);
             }
 
+            /**
+             * @brief Ensure a file handle is open, rotating first when the size/time budget expired.
+             * @note alib6 parity: two fixes over the old implementation.
+             *  1. The open mode is "a" (append), not "w" (truncate). With "w" every
+             *     rotation threw away the previous file's content.
+             *  2. rotate_index is only bumped when the open actually succeeded. The old code
+             *     bumped it on the failure path too, so a single failed open permanently
+             *     desynchronised the index from the files on disk and skipped one filename.
+             */
             inline void try_open(){
                 if(f && !expires())return;
                 close();
                 noneed_update = false;
-                f = fopen(get_current_filepath().data(),"w");
+                f = fopen(get_current_filepath().data(),"a");
                 // 重置写入量
                 panicf_debug(!f,"Cannot open file {}!",get_current_filepath());
-                if(!f && config.failed_open_fn){
-                    config.failed_open_fn(get_current_filepath(),*this);
+                if(!f){
+                    // 打开失败：不推进 rotate_index，等下次重试同一个文件名。
+                    if(config.failed_open_fn){
+                        config.failed_open_fn(get_current_filepath(),*this);
+                    }
                 }else{
                     ++rotate_index;
+                    bytes_written = 0;
                 }
             }
 

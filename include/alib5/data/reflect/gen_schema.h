@@ -43,6 +43,9 @@ namespace alib5::detail {
         bool add_constaint = true;
         // 对象型(类)节点没有 node[0] 规则串, 成员级约束只能追加到 [ALIB5_OBJ] magic key 上
         bool obj_restraint = false;
+        // TUPLE 形态标记: root[1] 已被"第 0 个元素的子 schema"占用,
+        // DefaultValue 不能再往 root[1] 写 (缺陷 12)
+        bool is_tuple_node = false;
 
         if constexpr(std::is_enum_v<std::decay_t<T>>) {
             root[0] = "TYPE STRING ENUM ( ";
@@ -62,6 +65,21 @@ namespace alib5::detail {
             val += ") ";
         } else if constexpr(std::is_same_v<std::decay_t<T>, bool>) {
             root[0] = "TYPE BOOL";
+        } else if constexpr(detail::is_optional_v<decayed_T>) {
+            // alib6 parity: optional 的 schema 就是内部类型的 schema 再加 " OPTIONAL"。
+            // 之前这里没有分支，std::optional 会掉进 class 反射，直接照出 libstdc++ 内部成员。
+            root = std::move(
+                _generate_schema<typename decayed_T::value_type>(res)
+            );
+            if(root.is_array()) {
+                // 标量/数组/TUPLE 形态: node[0] 是规则串
+                root[0].value().transform<std::string_view>() += " OPTIONAL";
+            } else if(root.is_object()) {
+                // 对象型形态: 约束统一追加到 [ALIB5_OBJ] magic key
+                dadata_t & magic = root[magic_key_for_schema_restr];
+                if(!magic.is_value()) magic = "TYPE OBJECT";
+                magic.value().transform<std::string_view>() += " OPTIONAL";
+            }
         } else if constexpr(std::is_integral_v<std::decay_t<T>>) {
             root[0] = "TYPE INT";
         } else if constexpr(std::is_floating_point_v<std::decay_t<T>>) {
@@ -79,6 +97,7 @@ namespace alib5::detail {
         } else if constexpr(detail::is_std_array_v<decayed_T>) {
             // 定长数组：TUPLE schema（严格 min=max=N），validate 阶段即可将长度不符判为失败。
             root[0] = "TUPLE";
+            is_tuple_node = true;
             constexpr static auto result = annotation_do_if_trait<
                 attr::AttributeTraits::InnerAttributes,
                 N,
@@ -219,9 +238,19 @@ namespace alib5::detail {
                                 restraint += " ) ";
                             }
                         } else if constexpr(AnnotationBaseType::attribute_trait == attr::AttributeTraits::DefaultValue) {
-                            root[1] = std::move(
-                                _to_adata(value_mapping.value, static_cast<std::nullptr_t*>(nullptr), res)
-                            );
+                            // 缺陷 12：默认值不能无脑写 root[1]。
+                            //  - LIST / 标量形态：root[0] 是规则串，root[1] 是默认值槽，
+                            //    这是历史约定，必须保留。
+                            //  - TUPLE 形态：root[1] 已经被"第 0 个元素的子 schema"占用，
+                            //    写进去会直接覆盖元素 schema，让 min/max 与元素规则全部失真。
+                            //  - 对象形态：根本没有 node[0] 规则串，默认值无处安放。
+                            // 这里只在 LIST/标量形态下写 root[1]，TUPLE 与对象形态保持沉默，
+                            // 至少不得因 TUPLE 分支放大破坏面。
+                            if(!is_tuple_node && !obj_restraint) {
+                                root[1] = std::move(
+                                    _to_adata(value_mapping.value, static_cast<std::nullptr_t*>(nullptr), res)
+                                );
+                            }
                         } else if constexpr(AnnotationBaseType::attribute_trait == attr::AttributeTraits::OverrideIfConflict) {
                             restraint += " OVERRIDE_CONFLICT";
                         } else if constexpr(AnnotationBaseType::attribute_trait == attr::AttributeTraits::Optional) {

@@ -19,6 +19,8 @@
 #include <tuple>
 
 namespace alib5::ecs{
+    class EntityWrapper;
+
     /**
      * @brief Entity manager owning component pools and a linear entity store with slot reuse.
      * @start-date 2025/11/27
@@ -36,6 +38,8 @@ namespace alib5::ecs{
         id_t id_max;
         /// @brief 创建新的组件池子的时候预留的组件数量 / reservation size for newly created pools
         size_t pool_reserve_size;
+        /// @brief 管理器以及所有组件池使用的内存资源 / memory resource for pools and entity storage
+        std::pmr::memory_resource* mem_res;
 
         /**
          * @brief Look up the component pool for type T without bounds checks.
@@ -43,7 +47,7 @@ namespace alib5::ecs{
          * @par Original Comment:
          * 获取对应类型的对应组件池
          */
-        template<class T> ComponentPool<T>* get_component_pool_unsafe(){
+        template<class T> ComponentPool<T>* get_component_pool_unsafe() const {
             auto it = component_pool.find(typeid(T).hash_code());
             if(it == component_pool.end())return nullptr;
             return (ComponentPool<T>*)it->second.get();
@@ -66,7 +70,7 @@ namespace alib5::ecs{
          * @par Original Comment:
          * 获取对应component
          */
-        template<class T> void get_component_impl(const Entity & e,size_t& index,ComponentPool<T>* &p){
+        template<class T> void get_component_impl(const Entity & e,size_t& index,ComponentPool<T>* &p) const {
             p = get_component_pool_unsafe<T>();
             if(!p)return;
             auto it = p->mapper.find(e.id);
@@ -80,9 +84,118 @@ namespace alib5::ecs{
         /// @brief 获取对应的安全引用 / alias for a safe reference to a component of type T
         template<class T> using ref_t = alib5::ecs::ref_t<T>;
 
+        /// @brief 管理器使用的内存资源 / memory resource backing this manager
+        [[nodiscard]] inline std::pmr::memory_resource* get_allocator() const noexcept {
+            return mem_res;
+        }
+
+        /**
+         * @brief Construct an EntityManager with optional entity and pool reservation sizes.
+         * @param entity_reserve_size 实体预留数量 / reservation for the entity storage
+         * @param pool_res 池子预留数量 / reservation applied to each new component pool
+         * @param mem 内存资源 / memory resource injected into every container
+         * @par Original Comment:
+         * 构造实体表
+         */
+        inline EntityManager(size_t entity_reserve_size = 0,size_t pool_res = 0,
+            std::pmr::memory_resource * mem = std::pmr::get_default_resource())
+        :entities(entity_reserve_size,mem,mem){
+            pool_reserve_size = pool_res;
+            id_max = 0;
+            mem_res = mem;
+        }
+
+        /**
+         * @brief Determine whether the entity handle is still alive in this manager.
+         * @param e 实体 / entity handle
+         * @return true表示id有效、槽位被占用且版本号匹配 / true when the handle is live
+         * @par Original Comment:
+         * 判断实体是否有效（id有效、槽位占用中、版本号匹配）
+         * @note alib6 parity: previously only `EntityWrapper::set_entity` performed this check,
+         * so raw `Entity` handles had no validity story at all.
+         */
+        [[nodiscard]] inline bool is_valid(const Entity & e) const noexcept {
+            if(e.id == 0 || e.id > entities.size())return false;
+            // available_bits 约定：1 = 空闲槽位，0 = 占用（见 LinearStorage::remove 置位、
+            // next_free_with_index 复位、for_each 只遍历 0 位）。占用中的槽位才可能是
+            // 有效实体；空闲槽位一律判无效，再比对版本号排除过期句柄。
+            if(entities.available_bits.get(e.id - 1))return false;
+            return entities[e.id - 1].version == e.version;
+        }
+
+        /**
+         * @brief Resolve the latest live handle for the given entity id.
+         * @param eid 实体id / entity id
+         * @return 最新句柄，找不到返回null实体 / latest handle or Entity::null()
+         */
+        [[nodiscard]] inline Entity get_entity_by_id(id_t eid) const noexcept {
+            if(eid == 0 || eid > entities.size())return Entity::null();
+            if(entities.available_bits.get(eid - 1))return Entity::null();
+            return entities[eid - 1];
+        }
+
+        /**
+         * @brief Create a new entity, reusing a free slot when one is available.
+         * @return 实体 / newly created entity
+         * @par Original Comment:
+         * 创建一个新的实体
+         */
+        inline Entity create_entity(){
+            if(entities.free_elements.empty()){
+                // 从这里可以看到entities的id是和LinearStorage的index基本对齐的 index = id - 1
+                return entities.next(++id_max);
+            }else{
+                return entities.next_free();
+            }
+        }
+
+        /**
+         * @brief Destroy an entity and remove it from every component pool.
+         * @param e 实体，只看id / entity (only id is consulted)
+         * @note alib6 parity: the first thing this does is `if (!is_valid(e)) return;`.
+         * A stale handle used to destroy whatever entity now occupies the recycled slot
+         * (and `Entity::null()` turned into `remove(SIZE_MAX)`, an out-of-bounds write).
+         * @par Original Comment:
+         * 销毁实体
+         */
+        inline void destroy_entity(const Entity & e){
+            if(!is_valid(e))return;
+            for(auto & ref_comp : component_pool){
+                //@Note: its data is not usable!!!
+                auto cp = (ref_comp.second.get());
+                auto destroyer = ((detail::PoolDestroyerBase*)cp)->destroyer;
+                // 孩子们，我可能会崩溃吗，应该不可能吧
+                destroyer(cp,e.id);
+            }
+            entities.remove(e.id - 1);
+        }
+
         /// @brief 获取当前实体池子的大小 / return the number of slots in the entity pool
-        inline size_t get_entity_pool_size(){
+        inline size_t get_entity_pool_size() const {
             return entities.size();
+        }
+
+        /**
+         * @brief Return the number of live entities owned by this manager.
+         * @par Original Comment:
+         * 当前有效存活的实体总数
+         */
+        [[nodiscard]] inline size_t entity_count() const noexcept {
+            return entities.occupied_count();
+        }
+
+        /**
+         * @brief Drop every entity and clear all component pools.
+         * @par Original Comment:
+         * 清空所有实体与组件池数据
+         */
+        inline void clear(){
+            for(auto & ref_comp : component_pool){
+                auto view = static_cast<detail::PoolViewBase*>(ref_comp.second.get());
+                view->clear();
+            }
+            entities.clear();
+            id_max = 0;
         }
 
         /**
@@ -100,7 +213,7 @@ namespace alib5::ecs{
             }
             auto iter = component_pool.emplace(hash_code,
                 std::unique_ptr<void,void(*)(void*)>(
-                    (void*)(new ComponentPool<T>(pool_reserve_size)),
+                    (void*)(new ComponentPool<T>(pool_reserve_size,mem_res)),
                     &(EntityManager::component_pool_destroyer<ComponentPool<T>>)
                 )
             );
@@ -151,58 +264,28 @@ namespace alib5::ecs{
         }
 
         /**
-         * @brief Construct an EntityManager with optional entity and pool reservation sizes.
-         * @param entity_reserve_size 实体预留数量 / reservation for the entity storage
-         * @param pool_res 池子预留数量 / reservation applied to each new component pool
-         * @par Original Comment:
-         * 构造实体表
+         * @brief Determine whether the entity carries a component of type T.
+         * @param e 实体 / owning entity
+         * @return true表示挂载了对应组件 / true when the component is attached
          */
-        inline EntityManager(size_t entity_reserve_size = 0,size_t pool_res = 0)
-        :entities(entity_reserve_size){
-            pool_reserve_size = pool_res;
-            id_max = 0;
-        }
-
-        /**
-         * @brief Create a new entity, reusing a free slot when one is available.
-         * @return 实体 / newly created entity
-         * @par Original Comment:
-         * 创建一个新的实体
-         */
-        inline Entity create_entity(){
-            if(entities.free_elements.empty()){
-                // 从这里可以看到entities的id是和LinearStorage的index基本对齐的 index = id - 1
-                return entities.next(++id_max);
-            }else{
-                return entities.next_free();
-            }
-        }
-
-        /**
-         * @brief Destroy an entity and remove it from every component pool.
-         * @param e 实体，只看id / entity (only id is consulted)
-         * @par Original Comment:
-         * 销毁实体
-         */
-        inline void destroy_entity(const Entity & e){
-            for(auto & ref_comp : component_pool){
-                //@Note: its data is not usable!!!
-                auto cp = (ref_comp.second.get());
-                auto destroyer = ((detail::PoolDestroyerBase*)cp)->destroyer;
-                // 孩子们，我可能会崩溃吗，应该不可能吧
-                destroyer(cp,e.id);
-            }
-            entities.remove(e.id - 1);
+        template<class T> [[nodiscard]] inline bool has_component(const Entity & e) const noexcept {
+            if(!is_valid(e))return false;
+            auto * p = get_component_pool_unsafe<T>();
+            if(!p)return false;
+            return p->has(e.id);
         }
 
         /**
          * @brief Get a raw pointer to the component of type T attached to entity e.
          * @param e 实体 / owning entity
          * @return 指针，nullptr表示没找到 / pointer or nullptr if not found
+         * @note alib6 parity: `is_valid` is checked first. Without it a stale handle could
+         * read the component now owned by whoever recycled the slot.
          * @par Original Comment:
          * 获取实体原始的组件数据
          */
         template<class T> T* get_component_raw(const Entity & e){
+            if(!is_valid(e))return nullptr;
             size_t index;
             ComponentPool<T> * p;
             get_component_impl<T>(e,index,p);
@@ -218,6 +301,7 @@ namespace alib5::ecs{
          * 获取对应实体对应组件的安全引用
          */
         template<class T> std::optional<ref_t<T>> get_component(const Entity & e){
+            if(!is_valid(e))return std::nullopt;
             size_t index;
             ComponentPool<T> * p;
             get_component_impl<T>(e,index,p);
@@ -232,10 +316,13 @@ namespace alib5::ecs{
          * @param e 对应的实体 / owning entity
          * @param ...args 组件T的构造函数，遗憾的是依赖的类型只能使用空参数的构造函数 / constructor arguments for T
          * @return 对应的安全引用，语义上保证非空 / non-null safe reference
+         * @note alib6 parity: `panic_if(!is_valid(e), ...)`. Attaching to a stale or null handle
+         * used to silently plant a component on whatever entity id happened to match.
          * @par Original Comment:
          * 添加一个新的组件，支持依赖也进行添加，会识别循环依赖
          */
         template<class T,class Tuo = ComponentStack<> ,class... Args> EntityManager::ref_t<T> add_component(const Entity & e,Args&&... args){
+            panic_if(!is_valid(e),"EntityManager::add_component called on invalid or destroyed Entity!");
             ComponentPool<T> * p = add_component_pool<T>();
             auto it = p->mapper.find(e.id);
             if(it != p->mapper.end())return ref(p->data,it->second);
@@ -300,10 +387,12 @@ namespace alib5::ecs{
          * @tparam T 组件的类型 / component type
          * @param e 实体 / owning entity
          * @return 移除组件的结果 / result code
+         * @note alib6 parity: `if (!is_valid(e)) return DRCantFind;`
          * @par Original Comment:
          * 移除对应的component
          */
         template<class T> DestroyResult remove_component(const Entity & e){
+            if(!is_valid(e))return DRCantFind;
             ComponentPool<T> * p = get_component_pool_unsafe<T>();
             if(!p)return DRNoPool;
             if(p->destroyer((void*)p,e.id) == -1){
@@ -353,6 +442,25 @@ namespace alib5::ecs{
                 },pool->data.data.size()
             );
         }
+
+        // ==================== 多组件复合查询视图 ====================
+
+        /**
+         * @brief Build a multi-component joint query view (alib6 `EntityManager::view` parity).
+         * @tparam ...Components 组件类型列表 / component types to query
+         */
+        template<class... Components> [[nodiscard]] auto view();
+
+        /**
+         * @brief Wrap an existing entity handle.
+         * @param e 实体 / entity handle
+         */
+        [[nodiscard]] EntityWrapper wrap(const Entity & e);
+
+        /**
+         * @brief Create a new entity and wrap it.
+         */
+        [[nodiscard]] EntityWrapper create_wrapper();
     };
 
     /**
@@ -397,6 +505,38 @@ namespace alib5::ecs{
             return e.id == 0;
         }
 
+        /// @brief 检查当前实体是否依然有效 / whether the wrapped entity is still alive
+        [[nodiscard]] bool is_valid() const {
+            return em.is_valid(e);
+        }
+
+        /// @brief 隐式bool转换 / explicit bool conversion reflecting is_valid()
+        [[nodiscard]] explicit operator bool() const {
+            return is_valid();
+        }
+
+        /// @brief 隐式转换为Entity / implicit conversion to the wrapped entity
+        [[nodiscard]] operator Entity() const {
+            return e;
+        }
+
+        /**
+         * @brief Determine whether the wrapped entity carries a component of type T.
+         * @tparam T 类型 / component type
+         */
+        template<class T> [[nodiscard]] bool has() const {
+            return em.has_component<T>(e);
+        }
+
+        /**
+         * @brief Get a raw pointer to the component of type T attached to the wrapped entity.
+         * @tparam T 类型 / component type
+         * @return 指针，找不到返回nullptr / pointer or nullptr
+         */
+        template<class T> [[nodiscard]] T* get_raw() const {
+            return em.get_component_raw<T>(e);
+        }
+
         /**
          * @brief Get a safe reference to the component of type T attached to the wrapped entity.
          * @return nullopt表示找不到组件 / optional safe reference
@@ -404,7 +544,7 @@ namespace alib5::ecs{
          * 获取对应的组件
          */
         template<class T> std::optional<EntityManager::ref_t<T>> get(){
-            panic_debug(e.id == 0,"Invalid handle.");
+            panic_debug(!is_valid(),"EntityWrapper::get on invalid entity!");
             return em.get_component<T>(e);
         }
 
@@ -415,7 +555,7 @@ namespace alib5::ecs{
          * 添加一个新的组件
          */
         template<class T,class... Args> EntityManager::ref_t<T> add(Args&&... args){
-            panic_debug(e.id == 0,"Invalid handle.");
+            panic_debug(!is_valid(),"EntityWrapper::add on invalid entity!");
             return em.add_component<T>(e,std::forward<Args>(args)...);
         }
 
@@ -427,7 +567,7 @@ namespace alib5::ecs{
          * 添加若干组件
          */
         template<class... Cs> std::tuple<EntityManager::ref_t<Cs>...> adds(){
-            panic_debug(e.id == 0,"Invalid handle.");
+            panic_debug(!is_valid(),"EntityWrapper::adds on invalid entity!");
             return std::make_tuple(
                 em.add_component<Cs>(e)...
             );
@@ -440,8 +580,8 @@ namespace alib5::ecs{
          * 移除组件，由于复杂度原因不支持反向依赖删除组件
          */
         template<class T> void remove(){
-            panic_debug(e.id == 0,"Invalid handle.");
-            if(e.id)em.remove_component<T>(e);
+            panic_debug(!is_valid(),"EntityWrapper::remove on invalid entity!");
+            em.remove_component<T>(e);
         }
 
         /**
@@ -451,30 +591,113 @@ namespace alib5::ecs{
          * 设置entity，会检测entity是否有效（null&valid&version check)
          */
         void set_entity(const Entity & et){
-            if(!et.id || et.id > em.entities.size()){
-                e = Entity::null();
-                return;
-            }
-            // available_bits 约定：1 = 空闲槽位，0 = 占用（见 LinearStorage::remove 置位、
-            // next_free_with_index 复位、for_each 只遍历 0 位）。因此占用中的槽位才可能是
-            // 有效实体；空闲槽位一律判无效，再比对版本号排除过期句柄。
-            if(em.entities.available_bits.get(et.id - 1)){
-                e = Entity::null();
-                return;
-            }
-            Entity & latest = em.entities[et.id - 1];
-            e = latest.version == et.version ? latest : Entity::null();
+            e = em.is_valid(et) ? et : Entity::null();
         }
 
         /// @brief 删除实体 / destroy the wrapped entity
         void destroy(){
-            panic_debug(e.id == 0,"Invalid handle.");
-            if(e.id == 0)return;
-
+            if(!is_valid())return;
             em.destroy_entity(e);
             e = Entity::null();
         }
     };
+
+    /**
+     * @brief Multi-component joint query view (alib6 `ecs::View` parity).
+     *
+     * Picks the smallest matching component pool as the lead and filters every
+     * candidate by the remaining pools, so iteration cost tracks the rarest component.
+     *
+     * @tparam ...Components 待查询的组件类型列表 / component types to query
+     */
+    template<class... Components>
+    struct View {
+        EntityManager* em{nullptr};
+
+        constexpr explicit View(EntityManager& manager) noexcept : em(&manager) {}
+
+        /**
+         * @brief High-performance traversal supporting func(Entity, Components&...)
+         * and func(Components&...).
+         */
+        template<class F>
+        void for_each(F&& func) const {
+            if(!em)return;
+
+            std::tuple<ComponentPool<Components>*...> pools = {
+                em->template get_component_pool<Components>()...
+            };
+
+            bool all_exist = ((std::get<ComponentPool<Components>*>(pools) != nullptr) && ...);
+            if(!all_exist)return;
+
+            bool any_empty = ((std::get<ComponentPool<Components>*>(pools)->size() == 0) || ...);
+            if(any_empty)return;
+
+            detail::PoolViewBase* min_pool = nullptr;
+            size_t min_size = std::numeric_limits<size_t>::max();
+
+            auto find_min = [&]<class C>(ComponentPool<C>* p) {
+                if(p && p->size() < min_size) {
+                    min_size = p->size();
+                    min_pool = static_cast<detail::PoolViewBase*>(p);
+                }
+            };
+            (find_min(std::get<ComponentPool<Components>*>(pools)), ...);
+
+            if(!min_pool || min_size == 0)return;
+
+            auto iterate_with_pool = [&]<class LeadC>(ComponentPool<LeadC>* lead_pool) {
+                for(const auto& [entity_id, lead_slot] : lead_pool->mapper) {
+                    bool matches = ((std::get<ComponentPool<Components>*>(pools)->has(entity_id)) && ...);
+                    if(!matches)continue;
+
+                    Entity ent = em->get_entity_by_id(entity_id);
+                    if(ent.is_null())continue;
+
+                    if constexpr (requires { func(ent, std::get<ComponentPool<Components>*>(pools)->data[*std::get<ComponentPool<Components>*>(pools)->try_get_slot(entity_id)]...); }) {
+                        func(ent, std::get<ComponentPool<Components>*>(pools)->data[*std::get<ComponentPool<Components>*>(pools)->try_get_slot(entity_id)]...);
+                    } else if constexpr (requires { func(std::get<ComponentPool<Components>*>(pools)->data[*std::get<ComponentPool<Components>*>(pools)->try_get_slot(entity_id)]...); }) {
+                        func(std::get<ComponentPool<Components>*>(pools)->data[*std::get<ComponentPool<Components>*>(pools)->try_get_slot(entity_id)]...);
+                    } else if constexpr (requires { func(ent, ref(std::get<ComponentPool<Components>*>(pools)->data, *std::get<ComponentPool<Components>*>(pools)->try_get_slot(entity_id))...); }) {
+                        func(ent, ref(std::get<ComponentPool<Components>*>(pools)->data, *std::get<ComponentPool<Components>*>(pools)->try_get_slot(entity_id))...);
+                    }
+                }
+            };
+
+            bool executed = false;
+            auto try_lead = [&]<class C>(ComponentPool<C>* p) {
+                if(!executed && static_cast<detail::PoolViewBase*>(p) == min_pool) {
+                    iterate_with_pool.template operator()<C>(p);
+                    executed = true;
+                }
+            };
+            (try_lead(std::get<ComponentPool<Components>*>(pools)), ...);
+        }
+
+        /// @brief Number of entities matching the query.
+        [[nodiscard]] size_t count() const {
+            size_t total = 0;
+            for_each([&](const auto&...) { ++total; });
+            return total;
+        }
+
+        /// @brief Whether the query matches nothing.
+        [[nodiscard]] bool empty() const { return count() == 0; }
+    };
+
+    template<class... Components>
+    auto EntityManager::view() {
+        return View<Components...>(*this);
+    }
+
+    inline EntityWrapper EntityManager::wrap(const Entity& e) {
+        return EntityWrapper(*this, e);
+    }
+
+    inline EntityWrapper EntityManager::create_wrapper() {
+        return EntityWrapper(*this);
+    }
 
     /**
      * @brief Extract a safe reference of type T from an rvalue tuple returned by adds().

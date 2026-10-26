@@ -76,6 +76,12 @@ namespace alib5::detail {
                 panicf("Unmappable enum value for type {}", std::meta::display_string_of(^^T));
 #endif
             }
+        } else if constexpr(detail::is_optional_v<T>) {
+            // alib6 parity: optional 有值 -> 递归写值；无值 -> 写 NULL 节点。
+            // 之前这里没有分支，std::optional 会掉进 target_is_object 反射 libstdc++ 内部成员。
+            if(base.has_value()) {
+                root = std::move(_to_adata<cfg>(*base, debug_logger, res));
+            }
         } else if constexpr(target_is_direct()) {
             root = std::forward<InT>(base);
 

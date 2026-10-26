@@ -71,6 +71,15 @@ namespace alib5::detail {
                 panicf("Unknown enum value '{}' for type {}", root.template to<std::string_view>(), std::meta::display_string_of(^^InT));
 #endif
            }
+        } else if constexpr(detail::is_optional_v<InT>) {
+            // alib6 parity: NULL 节点 -> 置空；否则递归填充内部值。
+            // 之前这里没有分支，std::optional 会被当成 class 反射 libstdc++ 内部成员。
+            if(root.is_null()) {
+                fill_data.reset();
+            } else {
+                fill_data.emplace();
+                _from_adata<cfg>(*fill_data, root, debug_logger);
+            }
         } else if constexpr(IsNodeValue<InT>) {
             panic_if(
                 !root.is_value(),
