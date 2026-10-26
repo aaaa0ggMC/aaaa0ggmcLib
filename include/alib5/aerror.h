@@ -173,6 +173,14 @@ namespace alib5 {
             report(std::move(str), cc);
         }
 
+        /// @brief 便捷重载：整数错误码 + 格式化（AVE 等既有调用约定） / code + format convenience
+        /// @note 与 `report(CodeWithLocation, fmt, ...)` 并存：整型实参走本重载（标准转换优先于
+        ///       用户定义转换），显式传 `CodeWithLocation` 时仍走上面那个。
+        template<class... Args>
+        void report(int64_t code, const std::format_string<Args...>& fmt, Args&&... args) {
+            report(CodeWithLocation(code), fmt, std::forward<Args>(args)...);
+        }
+
         /// @brief 是否有错误信息 / whether any error is currently visible
         [[nodiscard]] bool has_error() const noexcept { return cursor > 0; }
         /// @brief 显式 bool 转换 / explicit bool conversion
@@ -269,6 +277,13 @@ namespace alib5 {
                 }
                 __report(std::move(str), cc);
             }
+        }
+
+        /// @brief 便捷重载：整数错误码 + 格式化（AVE 等既有调用约定） / code + format convenience
+        /// @note 整型实参因标准转换优先于 `CodeWithLocation` 的用户定义转换而选中本重载。
+        template<class... Args>
+        void report(int64_t code, const std::format_string<Args...>& fmt, Args&&... args) {
+            report(CodeWithLocation(code), fmt, std::forward<Args>(args)...);
         }
 
         /// @brief 当前包装是否“可上报” / whether reporting is active

@@ -120,3 +120,38 @@ TEST(ErrorTest, PMRMemoryIsolationAndLeakCheck) {
     EXPECT_FALSE(tracker.has_leak());
     EXPECT_EQ(tracker.live_bytes(), 0);
 }
+
+// AVE 等既有消费者的调用形态：整数错误码 + 格式化。
+// 依赖 Error/ErrorWrapper 上的 `report(int64_t, fmt, ...)` 便捷重载，
+// 且必须与显式 CodeWithLocation 重载共存而不产生歧义。
+TEST(ErrorTest, IntegerCodeConvenienceOverloads) {
+    using namespace alib5;
+    std::pmr::string sink(ALIB5_DEFAULT_MEMORY_RESOURCE);
+    Error err;
+    ErrorWrapper ew(err);
+
+    ew.report(int64_t{100'004}, "create instance failed: {}", 3);
+    ew.report(int64_t{0}, "plain");
+    ew.report(CodeWithLocation(7), "explicit {}", "x");
+    ew.report(std::string_view("sview"), 9);
+
+    ASSERT_EQ(err.size(), 4u);
+    EXPECT_EQ(err[0].code, 100'004);
+    EXPECT_EQ(err[0].message, "create instance failed: 3");
+    EXPECT_EQ(err[1].code, 0);
+    EXPECT_EQ(err[1].message, "plain");
+    EXPECT_EQ(err[2].code, 7);
+    EXPECT_EQ(err[2].message, "explicit x");
+    EXPECT_EQ(err[3].code, 9);
+    EXPECT_EQ(err[3].message, "sview");
+
+    // Error 本体也应有同一便捷重载
+    Error direct;
+    direct.report(int64_t{42}, "direct {}", 1);
+    ASSERT_EQ(direct.size(), 1u);
+    EXPECT_EQ(direct[0].code, 42);
+    EXPECT_EQ(direct[0].message, "direct 1");
+
+    // 无宿主时报 "可上报"（默认 panic 策略），与迁移前 AVE 行为一致
+    EXPECT_EQ(bool(ErrorWrapper{}), ErrorWrapper::__need_invoke_error());
+}
