@@ -77,4 +77,28 @@ namespace alib6::log {
 
 } // namespace alib6::log
 
+// ADL 可见转发层。
+//
+// 背景：`alib6::log::CanForward` 是模块 alib6.log 接口里的 concept，它对
+// `write_to_log(target, t)` 做的是「定义上下文 + ADL」两段查找。GCC 的模块
+// purview 规则下，导入方 TU 在文本包含本头文件时追加到 alib6::log 的重载，
+// 无法被模块内 concept 的非限定查找看到（依赖调用的 ADL 只覆盖参数类型的关联
+// 命名空间）。因此这里把同名重载再放一份到 glm —— vec / qua 的关联命名空间 ——
+// 让 ADL 在实例化点就能找到，`CanForward<glm::vec3>` 才能成立。
+//
+// 公开入口仍是 `alib6::log::write_to_log`，这里只做零开销转发，不重复实现。
+namespace glm {
+
+    template<glm::length_t L, typename T, glm::qualifier Q>
+    inline void write_to_log(std::pmr::string& target, const glm::vec<L, T, Q>& v) {
+        alib6::log::write_to_log(target, v);
+    }
+
+    template<typename T, glm::qualifier Q>
+    inline void write_to_log(std::pmr::string& target, const glm::qua<T, Q>& q) {
+        alib6::log::write_to_log(target, q);
+    }
+
+} // namespace glm
+
 #endif // ALIB6_HAS_GLM
