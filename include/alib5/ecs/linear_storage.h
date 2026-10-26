@@ -52,8 +52,8 @@ namespace alib5::ecs::detail{
         using store_t = uint64_t;
         /// @brief 单条数据的大小 / bits per single word
         constexpr static size_t data_size = sizeof(store_t) * __CHAR_BIT__;
-        /// @brief 数据集 / underlying word vector
-        std::vector<store_t> mask;
+        /// @brief 数据集 / underlying word vector（PMR，默认资源可注入）
+        std::pmr::vector<store_t> mask;
 
         /**
          * @brief Compute how many store_t words are needed to address the given element index.
@@ -304,7 +304,9 @@ namespace alib5::ecs::detail{
          * @par Original Comment:
          * 构造函数
          */
-        inline MonoticBitSet(size_t elements = 0){
+        inline MonoticBitSet(size_t elements = 0,
+            std::pmr::memory_resource * mem = std::pmr::get_default_resource())
+        :mask(mem){
             ensure(elements);
         }
     };
@@ -410,7 +412,7 @@ namespace alib5::ecs::detail{
         inline LinearStorage(size_t reserve_size = 0,
             std::pmr::memory_resource * __data = std::pmr::get_default_resource(),
             std::pmr::memory_resource * __free_list = std::pmr::get_default_resource()
-        ):data(__data),free_elements(__free_list){
+        ):data(__data),free_elements(__free_list),available_bits(0,__free_list){
             data.reserve(reserve_size);
             available_bits.ensure(reserve_size);
         }

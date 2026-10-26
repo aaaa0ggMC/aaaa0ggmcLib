@@ -16,6 +16,7 @@
 #include <alib5/aref.h>
 #include <alib5/adebug.h>
 #include <memory>
+#include <memory_resource>
 #include <tuple>
 
 namespace alib5::ecs{
@@ -30,8 +31,18 @@ namespace alib5::ecs{
     struct ALIB5_API EntityManager{
     private:
         friend class EntityWrapper;
+        /// @brief 组件池的删除器：同时负责析构与按同一 memory_resource 归还对象内存
+        struct PoolDeleter {
+            std::pmr::memory_resource* mem { nullptr };
+            void (*destroy)(void*, std::pmr::memory_resource*) { nullptr };
+            void operator()(void* ptr) const {
+                if(ptr && destroy) destroy(ptr, mem);
+            }
+        };
+        /// @brief 类型擦除的组件池指针 / type-erased pool pointer
+        using PoolPtr = std::unique_ptr<void, PoolDeleter>;
         /// @brief 组件池 / per-type component pools keyed by type hash
-        std::unordered_map<uint64_t,std::unique_ptr<void,void(*)(void*)>> component_pool;
+        std::pmr::unordered_map<uint64_t, PoolPtr> component_pool;
         /// @brief 存储实体的线性存储池 / linear storage of entities
         detail::LinearStorage<Entity> entities;
         /// @brief 最大的id,id从1开始 / maximum allocated id, ids start at 1
@@ -54,12 +65,14 @@ namespace alib5::ecs{
         }
 
         /**
-         * @brief Deleter used by the unique_ptr holding a type-erased component pool.
-         * @par Original Comment:
-         * unique_ptr需要一个deleter
+         * @brief Destruct a pool and return its storage to the manager's memory resource.
+         * @note 与 alib6 一致：组件池对象本身也由 mem_res 分配，不落全局堆。
          */
-        template<class T> inline static void component_pool_destroyer(void* ptr){
-            delete static_cast<T*>(ptr);
+        template<class T> inline static void component_pool_destroyer(void* ptr,
+            std::pmr::memory_resource* mem){
+            auto* pool = static_cast<T*>(ptr);
+            pool->~T();
+            mem->deallocate(pool, sizeof(T), alignof(T));
         }
 
         /**
@@ -99,7 +112,8 @@ namespace alib5::ecs{
          */
         inline EntityManager(size_t entity_reserve_size = 0,size_t pool_res = 0,
             std::pmr::memory_resource * mem = std::pmr::get_default_resource())
-        :entities(entity_reserve_size,mem,mem){
+        :component_pool(mem)
+        ,entities(entity_reserve_size,mem,mem){
             pool_reserve_size = pool_res;
             id_max = 0;
             mem_res = mem;
@@ -211,13 +225,11 @@ namespace alib5::ecs{
             if(it != component_pool.end()){
                 return (ComponentPool<T>*)it->second.get();
             }
+            void* raw = mem_res->allocate(sizeof(ComponentPool<T>), alignof(ComponentPool<T>));
+            auto* pool = ::new (raw) ComponentPool<T>(pool_reserve_size, mem_res);
             auto iter = component_pool.emplace(hash_code,
-                std::unique_ptr<void,void(*)(void*)>(
-                    (void*)(new ComponentPool<T>(pool_reserve_size,mem_res)),
-                    &(EntityManager::component_pool_destroyer<ComponentPool<T>>)
-                )
+                PoolPtr(pool, PoolDeleter{mem_res, &EntityManager::component_pool_destroyer<ComponentPool<T>>})
             );
-            ComponentPool<T> * pool = (ComponentPool<T>*)iter.first->second.get();
             pool->destroyer = [](void * pobj,id_t entity_id)->int{
                 ComponentPool<T> & obj = *(ComponentPool<T>*)(pobj);
                 auto it = obj.mapper.find(entity_id);

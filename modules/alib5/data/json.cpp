@@ -61,10 +61,13 @@ namespace {
 }
 
 struct ADataHandler{
-    std::vector<AData*> stack;
-    std::string last_key;
+    // 与 alib6 一致：解析过程中的临时容器也使用 AData 的分配器，
+    // 避免 parse 阶段逸出到全局堆。
+    std::pmr::vector<AData*> stack;
+    std::pmr::string last_key;
 
-    ADataHandler(AData& root){
+    ADataHandler(AData& root)
+    :stack(root.get_allocator()), last_key(root.get_allocator()){
         stack.push_back(&root);
     }
 
@@ -166,9 +169,9 @@ JSON::DumpResult JSON::__internal_dump(__dump_fn fn,void * p, const dadata_t & r
         Action action {PROCESS};
     };
     
-    std::vector<Frame> queue;
-    /// SSO
-    std::string indents = "";
+    // 与 alib6 一致：dump 的队列与缩进缓冲走 root 的分配器（原先用全局堆）。
+    std::pmr::vector<Frame> queue(root.get_allocator());
+    std::pmr::string indents(root.get_allocator());
     DumpResult rt = Success;
     std::pmr::string double_cache(root.get_allocator());
 
