@@ -68,6 +68,31 @@ namespace alib5::detail {
             root[0] = "TYPE DOUBLE";
         } else if constexpr(IsStringLike<std::decay_t<T>> || IsStringLike<T>) {
             root[0] = "TYPE STRING";
+        } else if constexpr(detail::is_std_array_v<decayed_T>) {
+            // 定长数组：TUPLE schema（严格 min=max=N），validate 阶段即可将长度不符判为失败。
+            root[0] = "TUPLE";
+            constexpr static auto result = annotation_do_if_trait<
+                attr::AttributeTraits::InnerAttributes,
+                N,
+                annotations
+            >();
+            constexpr std::size_t arr_n = std::tuple_size<decayed_T>::value;
+            for(std::size_t i = 0; i < arr_n; ++i) {
+                if constexpr(not_found_annotation(result)) {
+                    root[i + 1] = std::move(
+                        _generate_schema<typename decayed_T::value_type>(res)
+                    );
+                } else {
+                    constexpr static auto array_annotations = result.to_annotation_array();
+                    root[i + 1] = std::move(
+                        _generate_schema<
+                            typename decayed_T::value_type,
+                            array_annotations.size(),
+                            array_annotations
+                        >(res)
+                    );
+                }
+            }
         } else if constexpr(
             requires {
                 { std::declval<decayed_T>().size() } -> std::convertible_to<std::size_t>;

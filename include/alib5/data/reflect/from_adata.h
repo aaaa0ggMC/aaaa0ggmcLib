@@ -139,6 +139,19 @@ namespace alib5::detail {
                     >(fill_data.back(), arr[i], debug_logger);
                 }
             }
+        } else if constexpr(detail::is_std_array_v<InT>) {
+            // 定长数组（std::array<T,N>）：从 JSON 数组读入固定 N 个元素。
+            // 长度不匹配由 schema(TUPLE) 在 validate 阶段判为 validation 失败；
+            // 此处防御性限制 i<N，避免越界/abort（对齐 alib6 SequenceContainer 行为）。
+            panic_if(
+                !root.is_array(),
+                "Node is not an array!"
+            );
+            auto & arr = root.array();
+            constexpr std::size_t arr_n = std::tuple_size<std::decay_t<InT>>::value;
+            for(std::size_t i = 0; i < arr.size() && i < arr_n; ++i) {
+                _from_adata<cfg>(fill_data[i], arr[i], debug_logger);
+            }
         } else if constexpr(std::meta::is_class_type(^^InT)) {
             panic_if(
                 !root.is_object(),

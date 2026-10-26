@@ -100,6 +100,54 @@ TEST(ADataTest, JsonDumpEscapingRoundTrip) {
 
 // ==================== Flat 扁平化控制台输出策略 ====================
 
+TEST(ADataTest, JsonFixedPrecisionPreservesScalarsAndDoublePrecision) {
+    using namespace alib5;
+    AData doc;
+    doc["version"] = 1;
+    doc["count"] = 32;
+    doc["enabled"] = true;
+    doc["disabled"] = false;
+    doc["nothing"].set_null();
+    constexpr double precise = 1.2345678901234567;
+    doc["precise"] = precise;
+    for(bool warnings : {false, true}) {
+        data::JSON json({.warn_when_nan = warnings, .float_precision = 47});
+        std::string text;
+        EXPECT_EQ(json.dump(text, doc), data::JSON::Success);
+        AData parsed;
+        ASSERT_TRUE(json.parse(text, parsed));
+        EXPECT_EQ(parsed["version"].to<int>(), 1);
+        EXPECT_EQ(parsed["count"].to<int>(), 32);
+        EXPECT_TRUE(parsed["enabled"].to<bool>());
+        EXPECT_FALSE(parsed["disabled"].to<bool>());
+        EXPECT_EQ(parsed["enabled"].value().get_type(), Value::BOOL);
+        EXPECT_EQ(parsed["disabled"].value().get_type(), Value::BOOL);
+        EXPECT_EQ(parsed["count"].value().get_type(), Value::INT);
+        EXPECT_TRUE(parsed["nothing"].is_null());
+        EXPECT_DOUBLE_EQ(parsed["precise"].to<double>(), precise);
+    }
+}
+
+TEST(ADataTest, JsonFixedPrecisionPMRMemoryIsolationAndLeakCheck) {
+    using namespace alib5;
+    alib5::test::CountingMemoryResource tracker;
+    {
+        AData doc(&tracker);
+        doc["number"] = 0.125;
+        doc["integer"] = 42;
+        std::pmr::string text(&tracker);
+        data::JSON json({.float_precision = 47});
+        EXPECT_EQ(json.dump(text, doc), data::JSON::Success);
+        AData parsed(&tracker);
+        ASSERT_TRUE(json.parse(text, parsed));
+        EXPECT_DOUBLE_EQ(parsed["number"].to<double>(), 0.125);
+        EXPECT_EQ(parsed["integer"].to<int>(), 42);
+        EXPECT_GT(tracker.allocated_bytes(), 0u);
+    }
+    EXPECT_FALSE(tracker.has_leak());
+    EXPECT_EQ(tracker.live_bytes(), 0u);
+}
+
 TEST(ADataTest, FlatPolicyDump) {
     using namespace alib5;
     FlatWindow window{10, 20};

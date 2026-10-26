@@ -17,10 +17,18 @@
 #include <alib5/autil.h>
 #include <meta>
 #include <utility>
+#include <array>
+#include <type_traits>
+#include <cstddef>
 
 namespace alib5 {
     namespace detail {
-        
+
+        /// @brief Detect std::array<T,N> (fixed-size) vs dynamic sequence containers.
+        template<class T> struct is_std_array : std::false_type {};
+        template<class T, std::size_t N> struct is_std_array<std::array<T, N>> : std::true_type {};
+        template<class T> inline constexpr bool is_std_array_v = is_std_array<std::decay_t<T>>::value;
+
         /**
          * @brief Configuration for converting from AData.
          */

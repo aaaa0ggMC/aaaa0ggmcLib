@@ -170,6 +170,7 @@ JSON::DumpResult JSON::__internal_dump(__dump_fn fn,void * p, const dadata_t & r
     /// SSO
     std::string indents = "";
     DumpResult rt = Success;
+    std::pmr::string double_cache(root.get_allocator());
 
     std::string_view place_comma = cfg.compact_lines ? "," : ",\n";
     std::string_view place_next = cfg.compact_lines ? (cfg.compact_spaces?"":" ") : "\n";
@@ -253,17 +254,18 @@ JSON::DumpResult JSON::__internal_dump(__dump_fn fn,void * p, const dadata_t & r
         }else if(current.data->is_value()){
             auto & v = current.data->value();
             if(v.get_type() != v.STRING){
-                if(cfg.warn_when_nan && v.get_type() == v.FLOATING){
-                    double val = v.to<float>();
-                    if(std::isnan(val)){
+                if(v.get_type() == v.BOOL){
+                    fn(v.to<bool>() ? "true" : "false",p);
+                }else if(v.get_type() == v.FLOATING){
+                    double val = v.to<double>();
+                    if(cfg.warn_when_nan && std::isnan(val)){
                         invoke_error(err_dump_error,"Encountered nan when dumping!");
                         if(!rt)rt = EncounteredNAN;
-                    }else{
+                    }else if(cfg.warn_when_nan && std::isinf(val)){
                         invoke_error(err_dump_error,"Encountered inf when dumping!");
                         if(!rt)rt = EncounteredINF;
                     }
                     if(cfg.float_precision >= 0){
-                        static thread_local std::pmr::string double_cache (ALIB5_DEFAULT_MEMORY_RESOURCE);
                         if(double_cache.capacity() < 16)double_cache.reserve(16);
                         double_cache.clear();
 
@@ -278,7 +280,8 @@ JSON::DumpResult JSON::__internal_dump(__dump_fn fn,void * p, const dadata_t & r
                         fn(double_cache,p);
                     }
                 }
-                if(cfg.float_precision < 0)fn(v.to<std::string>(),p);
+                if(v.get_type() != v.BOOL && (cfg.float_precision < 0 || v.get_type() != v.FLOATING))
+                    fn(v.to<std::string>(),p);
             }else{
                 fn("\"",p);
                 fn(json_escape(v.to<std::string_view>(),cfg.ensure_ascii),p);

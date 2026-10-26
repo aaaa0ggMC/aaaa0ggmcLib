@@ -3,7 +3,7 @@
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
  * @brief Built-in log output sinks: console, single file and multi-file rotation. / 内置的输出对象，目前支持控制台输出，文件输出，以及多文件输出
  * @version 0.1
- * @date 2026/06/18
+ * @date 2026/10/26
  * 
  * @copyright Copyright(c)2025 aaaa0ggmc
  * 
@@ -17,15 +17,23 @@
 #include <future>
 #include <stdio.h>
 
-#ifdef __linux__
-#define __internal_alib_fw fwrite_unlocked
-#define __internal_alib_ff fflush_unlocked
-#define __internal_alib_pc putchar_unlocked
+// 平台特定的无锁/标准写出口选择：
+//  - Windows(MSVCRT)：_nolock 变体；
+//  - glibc Linux：fwrite_unlocked 等（可用）；
+//  - Android(bionic) 与其他 POSIX：*_unlocked 无保证（Android API21 bionic 不声明），
+//    改用有保证的标准 fwrite/fflush/putchar（无需改工具链或提高 API level）。
+#ifdef _WIN32
+    #define __internal_alib_fw _fwrite_nolock
+    #define __internal_alib_ff _fflush_nolock
+    #define __internal_alib_pc _putchar_nolock
+#elif defined(__linux__) && !defined(__ANDROID__)
+    #define __internal_alib_fw fwrite_unlocked
+    #define __internal_alib_ff fflush_unlocked
+    #define __internal_alib_pc putchar_unlocked
 #else
-
-#define __internal_alib_fw _fwrite_nolock
-#define __internal_alib_ff _fflush_nolock
-#define __internal_alib_pc _putchar_nolock
+    #define __internal_alib_fw fwrite
+    #define __internal_alib_ff fflush
+    #define __internal_alib_pc putchar
 #endif
 
 #define LOG_COLOR3(fore,back,style) alib5::lot::color(alib5::lot::Color::fore,alib5::lot::Color::back,alib5::lot::Style::style)
