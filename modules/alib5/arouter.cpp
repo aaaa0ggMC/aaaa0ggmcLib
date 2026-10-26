@@ -4,17 +4,19 @@
 using namespace alib5;
 
 Router::Node Router::Node::Group(std::string_view name,std::optional<RouterNode::Dispatcher> dispatch){
-    panic_debug(!parent,"Invalid group context");
+    // alib6 parity: release 下同样生效
+    panic_if(!parent,"Invalid group context");
     [[unlikely]] if(!parent)return {NULL};
     if(name.empty())return {parent};
 
     auto rulep = RouterNode::Full;
     RouterNode * n = nullptr;
-    if(name[0] == '{' && name.back() == '}'){
+    // alib6 parity: 至少两个字符才可能是 {xxx}
+    if(name.size() >= 2 && name.front() == '{' && name.back() == '}'){
         name = name.substr(1,name.size()-2);
         rulep = RouterNode::Any;
     }
-    std::pmr::string pname (str::unescape(name),ALIB5_DEFAULT_MEMORY_RESOURCE);
+    std::pmr::string pname (str::unescape(name,parent->children.get_allocator().resource()),parent->children.get_allocator().resource());
     auto it = parent->children.find(pname);
     if(it == parent->children.end()){
         n = &parent->children.emplace(pname,RouterNode{}).first->second;
@@ -28,27 +30,28 @@ Router::Node Router::Node::Group(std::string_view name,std::optional<RouterNode:
 
 bool Router::add_route(std::span<const std::string_view> path,RouterNode::Dispatcher dispatcher) ALIB5_NOEXCEPT {
     if(path.empty())return false;
-    RouterNode root;
+    // 注意：局部节点必须换个名字，否则 root.children.get_allocator() 会读到尚未构造的局部对象
+    RouterNode root_temp(root.children.get_allocator().resource());
     auto name = path[0];
     if(name.empty())return false;
-    if(name[0] == '{' && name.back() == '}'){
+    if(name.size() >= 2 && name.front() == '{' && name.back() == '}'){
         name = name.substr(1,name.size() - 2);
-        root.rule = RouterNode::Any;
-    }else root.rule = RouterNode::Follow;
-    RouterNode * focus = &root;
+        root_temp.rule = RouterNode::Any;
+    }else root_temp.rule = RouterNode::Follow;
+    RouterNode * focus = &root_temp;
     
     for(auto d : path.subspan(1)){
         [[unlikely]] if(d.empty())continue;
-        RouterNode::MatchRule rule = RouterNode::Follow;
+        auto rule = RouterNode::Follow;
 
-        if(d[0] == '{' && d.back() == '}'){
+        if(d.size() >= 2 && d.front() == '{' && d.back() == '}'){
             d = d.substr(1,d.size() - 2);
             rule = RouterNode::Any;
         }
         
         focus = &focus->children.emplace(
-            str::unescape(d),
-            RouterNode{}
+            str::unescape(d,root.children.get_allocator().resource()),
+            RouterNode{root.children.get_allocator().resource()}
         ).first->second;
 
         focus->rule = rule;
@@ -56,7 +59,7 @@ bool Router::add_route(std::span<const std::string_view> path,RouterNode::Dispat
 
     focus->dispatcher = dispatcher;
 
-    return add_route(str::unescape(name),root);
+    return add_route(str::unescape(name,root.children.get_allocator().resource()),root_temp);
 }
 
 bool Router::add_route(std::string_view node_name,const RouterNode & nodes) ALIB5_NOEXCEPT {

@@ -277,6 +277,31 @@ namespace alib5 {
         }
     };
 
+    //// alib6 形状的 ext::to_T 重载（声明见 autil.h）：解析诊断经 ErrorWrapper 上报。
+    namespace ext {
+        template<class T>
+        auto to_T(std::string_view v, ErrorWrapper err) {
+            if constexpr(std::is_same_v<T, bool>) {
+                if(v == "true" || v == "1" || v == "TRUE" || v == "True") return true;
+                if(v == "false" || v == "0" || v == "FALSE" || v == "False") return false;
+                err.report(CodeWithLocation(), "Invalid boolean literal: '{}'", v);
+                return false;
+            } else if constexpr(std::is_arithmetic_v<T>) {
+                T val = T();
+                auto result = std::from_chars(v.data(), v.data() + v.size(), val);
+                if(result.ec != std::errc()) {
+                    err.report(CodeWithLocation(), "Failed to parse number from '{}': {}",
+                               v, std::make_error_code(result.ec).message());
+                }
+                return val;
+            } else if constexpr(Cast<std::string_view, T>) {
+                return T(v);
+            } else {
+                static_assert(std::is_arithmetic_v<T>, "Unsupported type for to_T conversion");
+            }
+        }
+    }
+
 } // namespace alib5
 
 #endif // ALIB5_AERROR

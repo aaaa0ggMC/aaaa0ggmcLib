@@ -47,8 +47,14 @@ namespace alib5::storage {
 
     /**
      * @brief Concept constraining foreach-style functors callable with a value reference.
+     * @note alib6 parity: 同时支持 `func(T&)` 与 `func(usize index, T&)` 两种签名。
      */
-    template<class T, class CompT> concept FuncForEachable = requires(T && t, CompT & c) { t(c); };
+    template<class F, class CompT>
+    concept FuncForEachable = requires(F&& f, CompT& c) {
+        f(c);
+    } || requires(F&& f, usize idx, CompT& c) {
+        f(idx, c);
+    };
 
     //// MonoBitSet ////
 
@@ -57,16 +63,34 @@ namespace alib5::storage {
      *
      * Supports fast iteration over set/zero bits via countr_zero, and bounds-checked
      * single-bit operations.
+     *
+     * @note alib6 parity: 底层 mask 改为 `std::pmr::vector`，构造时可注入内存资源；
+     * 新增 `get_word_count()` / `get_allocator()` / `write_to_log()`，
+     * 以及历史命名别名 `MonoticBitSet`。旧接口（`get_ecount` / `ensure` / `test` 等）全部保留。
      */
     struct ALIB5_API MonoBitSet {
         using store_t = uint64_t;
         static constexpr size_t data_size = sizeof(store_t) * __CHAR_BIT__;
+        /// @brief 每个 word 的位数（log2(data_size)） / bits per word exponent
+        static constexpr usize shift = 6;
+        /// @brief 单个 word 内的位掩码 / bit mask inside one word
+        static constexpr usize mask_bits = data_size - 1;
 
-        std::vector<store_t> mask;
+        std::pmr::vector<store_t> mask;
 
         /// @brief Compute how many store_t words are needed for the given element index.
         static constexpr size_t get_ecount(size_t count) {
             return count / data_size + 1;
+        }
+
+        /// @brief alib6 命名：容纳 bit_count 个位所需的 word 数 / words needed for bit_count bits
+        [[nodiscard]] static constexpr usize get_word_count(usize bit_count) noexcept {
+            return (bit_count + mask_bits) >> shift;
+        }
+
+        /// @brief 位图使用的内存资源 / memory resource backing the bitset
+        [[nodiscard]] std::pmr::memory_resource* get_allocator() const noexcept {
+            return mask.get_allocator().resource();
         }
 
         /// @brief Ensure the bitset has enough words to address the given element count.
@@ -86,6 +110,8 @@ namespace alib5::storage {
 
         /// @brief Reset (clear) the bit at @p pos.
         inline void reset(size_t pos) {
+            // alib6 parity: 越界复位先报警（debug），再安全返回
+            panic_debug(get_word_count(pos + 1) > mask.size(), "MonoBitSet::reset out of bounds!");
             size_t base = pos / data_size;
             if (base >= mask.size()) return;
             size_t offset = pos % data_size;
@@ -217,8 +243,44 @@ namespace alib5::storage {
             return true;
         }
 
-        inline MonoBitSet(size_t elements = 0) { ensure(elements); }
+        /// @brief 写入日志目标 / write into a log-like target
+        template<class Target>
+        void write_to_log(Target& target) const {
+            std::format_to(std::back_inserter(target), "MonoBitSet(ones={})", count_1());
+        }
+
+        /// @brief SIMD 向量化并行位与运算（alib6 parity）
+        MonoBitSet& bitwise_and(const MonoBitSet& other) {
+            usize min_sz = std::min(mask.size(), other.mask.size());
+            for (usize i = 0; i < min_sz; ++i) {
+                mask[i] &= other.mask[i];
+            }
+            if (mask.size() > min_sz) {
+                std::fill(mask.begin() + min_sz, mask.end(), 0);
+            }
+            return *this;
+        }
+
+        /// @brief SIMD 向量化并行位或运算（alib6 parity）
+        MonoBitSet& bitwise_or(const MonoBitSet& other) {
+            if (other.mask.size() > mask.size()) {
+                mask.resize(other.mask.size(), 0);
+            }
+            for (usize i = 0; i < other.mask.size(); ++i) {
+                mask[i] |= other.mask[i];
+            }
+            return *this;
+        }
+
+        /// @brief alib6 parity: 构造时可注入内存资源 / allocator-aware construction
+        explicit MonoBitSet(size_t elements = 0, std::pmr::memory_resource* mem = std::pmr::get_default_resource())
+            : mask(mem) {
+            ensure(elements);
+        }
     };
+
+    /// @brief 历史命名别名兼容 / legacy name alias (alib6 parity)
+    using MonoticBitSet = MonoBitSet;
 
     //// FreelistLinearStorage ////
 
@@ -312,13 +374,16 @@ namespace alib5::storage {
             size_t reserve_size = 0,
             std::pmr::memory_resource* mr_data = std::pmr::get_default_resource(),
             std::pmr::memory_resource* mr_free = std::pmr::get_default_resource()
-        ) : data(mr_data), free_elements(mr_free) {
+        ) : data(mr_data), free_elements(mr_free), available_bits(reserve_size, mr_data) {
             data.reserve(reserve_size);
-            available_bits.ensure(reserve_size);
         }
 
         inline FreelistLinearStorage(const FreelistLinearStorage& other, std::pmr::memory_resource* mr)
-            : data(other.data, mr), free_elements(other.free_elements, mr), available_bits(other.available_bits) {}
+            : data(other.data, mr), free_elements(other.free_elements, mr)
+            // alib6 parity: 按 word 数重建容量后再整体拷贝，避免 pmr 位图错配
+            , available_bits(other.available_bits.mask.size() * MonoBitSet::data_size, mr) {
+            available_bits = other.available_bits;
+        }
 
         inline FreelistLinearStorage(FreelistLinearStorage&& other) ALIB5_NOEXCEPT
             : data(std::move(other.data))
@@ -357,6 +422,19 @@ namespace alib5::storage {
          */
         template<FuncForEachable<T> F>
         void for_each(F&& func) {
+            available_bits.for_each_0([&](size_t pos) {
+                if (pos >= size()) return;
+                if constexpr (requires { func(pos, (*this)[pos]); }) {
+                    func(pos, (*this)[pos]);
+                } else {
+                    func((*this)[pos]);
+                }
+            }, size());
+        }
+
+        /// @brief const 版本 / const overload (alib6 parity)
+        template<FuncForEachable<T> F>
+        void for_each(F&& func) const {
             available_bits.for_each_0([&](size_t pos) {
                 if (pos >= size()) return;
                 if constexpr (requires { func(pos, (*this)[pos]); }) {

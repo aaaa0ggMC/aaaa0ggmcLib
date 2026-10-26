@@ -2,24 +2,35 @@
  * @file aperf.h
  * @brief Lightweight benchmark utilities with warm-up, repeat, and statistics (time/CV/stddev). / 简易性能基准工具，提供预热、重复运行与统计（耗时/变异系数/标准差）。
  * @author aaaa0ggmc
- * @date 2026/06/18
- * @version 5.0
+ * @date 2026/10/26
+ * @version 5.5
  * @copyright Copyright(c) 2026
  *
  * @par Original Comment:
  * 一个简单的性能计算库，能确保数据大致准确，同时省的我每次都要写差不多的benchmark代码
  *
  * @start-date 2025/11/08
+ *
+ * @note 本文件以 alib6 `alib6.perf` 为基准对齐：
+ *  - 新增 `bench(name, times, repeat, f, mem)` 便捷入口（alib6 形状）。
+ *  - `BenchmarkResults` 增加 `BenchmarkResults(name, mem)` 构造与 PMR 存储，
+ *    `str()` 改为可指定内存资源并返回 `std::pmr::string`。
+ *  - `Benchmark::run` 增加 `mem` 形参；`write_to_log` / `calculate` 增加 const。
+ *  - 新增 `alib5::perf` 命名空间导出与 `std::formatter` 特化。
+ *  - 旧的 `run(times, repeat)` / `str()` / `Benchmark(f)` 调用方式全部保持可用。
  */
 #ifndef ALIB5_APERF
 #define ALIB5_APERF
 #include <alib5/aclock.h>
+#include <alib5/autil.h>
 #include <sstream>
 #include <iomanip>
 #include <cmath>
 #include <vector>
 #include <type_traits>
 #include <limits>
+#include <memory_resource>
+#include <string_view>
 
 namespace alib5{
 
@@ -33,7 +44,7 @@ namespace alib5{
      * @param value 变量引用
      */
     template <typename T>
-    inline __attribute__((always_inline)) void do_not_optimize(T const& value){
+    inline __attribute__((always_inline)) void do_not_optimize(T const& value) noexcept {
         #if defined(__GNUC__) || defined(__clang__)
             asm volatile("" : : "g"(value) : "memory");
         #else
@@ -47,7 +58,7 @@ namespace alib5{
      * @par Original Comment:
      * 阻止编译器跨越此行进行内存优化（内存屏障）。
      */
-    inline __attribute__((always_inline)) void clobber_memory(){
+    inline __attribute__((always_inline)) void clobber_memory() noexcept {
         #if defined(__GNUC__) || defined(__clang__)
             asm volatile("" : : : "memory");
         #else
@@ -65,21 +76,32 @@ namespace alib5{
 
     /// @brief Result of a single benchmark run: total elapsed time and iteration count. 单次运行结果
     struct SingleBenchmarkResult{
-        double timeSum; ///< Total elapsed time in milliseconds. 单次运行总时间 (ms)
-        uint32_t times; ///< Number of iterations executed. 运行总次数
+        double timeSum { 0.0 }; ///< Total elapsed time in milliseconds. 单次运行总时间 (ms)
+        uint32_t times { 0 };   ///< Number of iterations executed. 运行总次数
+
+        /// @brief 单次运行的平均耗时 / average time per iteration
+        [[nodiscard]] double average() const noexcept {
+            return times > 0 ? timeSum / times : 0.0;
+        }
 
         /// @brief Render the result as a fixed-precision multi-line string. 输出为string
-        inline std::string str() const{
-            std::stringstream ss;
-            ss << std::fixed << std::setprecision(6);
-            ss << std::setw(12) << "TimeCost" << " : " << timeSum << " ms\n"
-               << std::setw(12) << "RunTimes" << " : " << times << "\n"
-               << std::setw(12) << "Average"  << " : " << (times > 0 ? timeSum/times : 0) << " ms";
-            return ss.str();
+        /// @note alib6 parity: 可指定内存资源并返回 pmr::string（旧的零参 `str()` 调用保持可用）。
+        [[nodiscard]] std::pmr::string str(std::pmr::memory_resource* mem = ALIB5_DEFAULT_MEMORY_RESOURCE) const {
+            std::pmr::string ss(mem);
+            std::format_to(
+                std::back_inserter(ss),
+                "{:>12} : {:.6f} ms\n"
+                "{:>12} : {}\n"
+                "{:>12} : {:.6f} ms",
+                "TimeCost", timeSum,
+                "RunTimes", times,
+                "Average", average()
+            );
+            return ss;
         }
 
         /// @brief Append the string form to a log-like container exposing append().
-        template<class Str> inline void write_to_log(Str & s){
+        template<class Str> void write_to_log(Str & s) const {
             s.append(str());
         }
     };
@@ -87,25 +109,33 @@ namespace alib5{
     /// @brief Aggregated result of multiple repeated runs with derived statistics. Repeat结果
     struct BenchmarkResults{
         /// @brief Human-readable name shown in str(). Name of the benchmark suite.
-        std::string m_name;
+        std::pmr::string m_name;
         /// @brief Per-run results. 结果列表
-        std::vector<SingleBenchmarkResult> results;
+        std::pmr::vector<SingleBenchmarkResult> results;
         /// @brief Decimal digits used for non-CV fields. 除了CV外精度
         size_t m_precision { 6 };
 
         /// @brief Cached aggregates computed by calculate(). Aggregated statistics over all runs.
         struct CalculateInfo{
-            double sum = 0;
-            double shortest_avg = std::numeric_limits<double>::max();
-            double longest_avg = 0;
-            uint32_t times = 0;
-            double stddev = 0;
-            double global_aver = 0;
-            double cv = 0;
+            double sum { 0 };
+            double shortest_avg { std::numeric_limits<double>::max() };
+            double longest_avg { 0 };
+            uint32_t times { 0 };
+            double stddev { 0 };
+            double global_aver { 0 };
+            double cv { 0 };
         };
 
+        /// @brief alib6 parity: 可指定内存资源 / allocator-aware construction
+        explicit BenchmarkResults(std::pmr::memory_resource* mem = ALIB5_DEFAULT_MEMORY_RESOURCE)
+            : m_name(mem), results(mem) {}
+
+        /// @brief alib6 parity: 直接带名字构造 / construct with a suite name
+        BenchmarkResults(std::string_view name, std::pmr::memory_resource* mem = ALIB5_DEFAULT_MEMORY_RESOURCE)
+            : m_name(name, mem), results(mem) {}
+
         /// @brief Compute sum, average, shortest/longest per-run averages, stddev, and CV across all runs.
-        CalculateInfo calculate() const {
+        [[nodiscard]] CalculateInfo calculate() const noexcept {
             CalculateInfo c;
             if(results.empty()) return c;
 
@@ -116,7 +146,7 @@ namespace alib5{
             if(!c.times)return c;
             c.global_aver = c.sum / c.times;
             for(auto & t : results){
-                double thisAver = t.timeSum / t.times;
+                double thisAver = t.times > 0 ? t.timeSum / t.times : 0.0;
 
                 if(thisAver > c.longest_avg)c.longest_avg = thisAver;
                 if(thisAver < c.shortest_avg)c.shortest_avg = thisAver;
@@ -129,33 +159,40 @@ namespace alib5{
         }
 
         /// @brief Render the aggregated report (name, totals, average, shortest/longest, stddev, CV%). 输出为string
-        inline std::string str() const{
-            if(results.empty())return "";
+        /// @note alib6 parity: 可指定内存资源并返回 pmr::string。
+        [[nodiscard]] std::pmr::string str(std::pmr::memory_resource* mem = ALIB5_DEFAULT_MEMORY_RESOURCE) const {
+            if(results.empty())return std::pmr::string(mem);
             auto info = calculate();
 
-            std::stringstream ss;
-            auto norm_insert = [&](double v) -> auto& {
-                auto p = misc::normalize_elapse(v);
-                ss << std::fixed << std::setprecision(m_precision) <<  p.first << p.second;
-                return ss;
+            std::pmr::string ss(mem);
+
+            auto norm_format = [&](double v) {
+                auto p = time::normalize_elapse(v);
+                return std::format("{:.{}f} {}", p.first, m_precision, p.second);
             };
 
-            ss << "\n-----------------------" << "\n";
-            ss << m_name << "\n\n";
-            ss << std::left;
-            ss << std::setw(16) << "TimeCost" << " : ";
-            norm_insert(info.sum) << "\n"
-               << std::setw(16) << "RunTimes" << " : " << info.times << "\n"
-               << std::setw(16) << "Average"  << " : ";
-            norm_insert(info.global_aver) << "\n"
-               << std::setw(16) << "ShortestAvg" << " : ";
-            norm_insert(info.shortest_avg) << "\n"
-               << std::setw(16) << "LongestAvg"  << " : ";
-            norm_insert(info.longest_avg) << "\n"
-               << std::setw(16) << "Stddev"  << " : " << std::fixed << std::setprecision(m_precision) << info.stddev << "\n"
-               << std::setw(16) << "CV"      << " : " << std::fixed << std::setprecision(4) << info.cv << "%";
-            ss << "\n--------------------------------";
-            return ss.str();
+            std::format_to(
+                std::back_inserter(ss),
+                "\n-----------------------\n"
+                "{}\n\n"
+                "{:<16} : {}\n"
+                "{:<16} : {}\n"
+                "{:<16} : {}\n"
+                "{:<16} : {}\n"
+                "{:<16} : {}\n"
+                "{:<16} : {:.{}f}\n"
+                "{:<16} : {:.4f}%\n"
+                "--------------------------------",
+                m_name,
+                "TimeCost", norm_format(info.sum),
+                "RunTimes", info.times,
+                "Average", norm_format(info.global_aver),
+                "ShortestAvg", norm_format(info.shortest_avg),
+                "LongestAvg", norm_format(info.longest_avg),
+                "Stddev", info.stddev, m_precision,
+                "CV", info.cv
+            );
+            return ss;
         }
 
         /// @brief Set the benchmark suite name; returns *this for chaining.
@@ -165,13 +202,13 @@ namespace alib5{
         }
 
         /// @brief Set the decimal precision for non-CV fields; returns *this for chaining.
-        BenchmarkResults& precision(size_t prec){
+        BenchmarkResults& precision(size_t prec) noexcept {
             m_precision = prec;
             return *this;
         }
 
         /// @brief Append the string form to a log-like container exposing append().
-        template<class Str> inline void write_to_log(Str & s){
+        template<class Str> void write_to_log(Str & s) const {
             s.append(str());
         }
     };
@@ -214,10 +251,11 @@ namespace alib5{
          *
          * @param times 单次运行迭代次数
          * @param repeat 重复运行组数
+         * @param mem 结果使用的 PMR 内存资源（alib6 形状新增形参）
          * @return BenchmarkResults
          */
-        inline BenchmarkResults run(uint32_t times,uint32_t repeat){
-            BenchmarkResults rs;
+        inline BenchmarkResults run(uint32_t times,uint32_t repeat,std::pmr::memory_resource* mem = ALIB5_DEFAULT_MEMORY_RESOURCE){
+            BenchmarkResults rs(mem);
 
             /// 预热：让 CPU 进入高频状态并预热缓存
             {
@@ -248,7 +286,7 @@ namespace alib5{
     private:
         /// @brief Time @p times invocations of func, returning the elapsed time and count. 单次运行测试
         inline SingleBenchmarkResult single_run(uint32_t times){
-            SingleBenchmarkResult result = {0, times};
+            SingleBenchmarkResult result { 0.0, times };
 
             auto st = std::chrono::steady_clock::now();
             for(uint32_t i = 0; i < times; ++i){
@@ -266,6 +304,67 @@ namespace alib5{
             return result;
         }
     };
+
+    /**
+     * @brief 便捷基准测试入口函数（alib6 形状）
+     * @par Original Comment (alib6):
+     * 便捷基准测试入口函数
+     */
+    template<IsValidBenchmarkFunction Function>
+    [[nodiscard]] BenchmarkResults bench(
+        std::string_view name,
+        uint32_t times,
+        uint32_t repeat,
+        Function&& f,
+        std::pmr::memory_resource* mem = ALIB5_DEFAULT_MEMORY_RESOURCE
+    ) {
+        Benchmark<std::decay_t<Function>> b(std::forward<Function>(f));
+        auto rs = b.run(times, repeat, mem);
+        rs.name(name);
+        return rs;
+    }
+
+} // namespace alib5
+
+//// alib6 形状的命名空间导出 ////
+namespace alib5::perf {
+    using alib5::do_not_optimize;
+    using alib5::clobber_memory;
+    using alib5::warm_up_time_ms;
+    using alib5::IsValidBenchmarkFunction;
+    using alib5::SingleBenchmarkResult;
+    using alib5::BenchmarkResults;
+    using alib5::Benchmark;
+    using alib5::bench;
 }
+
+namespace alib5 {
+    namespace perf = alib5::perf;
+
+    using alib5::perf::do_not_optimize;
+    using alib5::perf::clobber_memory;
+    using alib5::perf::SingleBenchmarkResult;
+    using alib5::perf::BenchmarkResults;
+    using alib5::perf::Benchmark;
+    using alib5::perf::bench;
+}
+
+namespace std {
+    template<>
+    struct formatter<alib5::SingleBenchmarkResult> : formatter<string_view> {
+        auto format(const alib5::SingleBenchmarkResult& res, format_context& ctx) const {
+            auto s = res.str();
+            return formatter<string_view>::format(s, ctx);
+        }
+    };
+
+    template<>
+    struct formatter<alib5::BenchmarkResults> : formatter<string_view> {
+        auto format(const alib5::BenchmarkResults& res, format_context& ctx) const {
+            auto s = res.str();
+            return formatter<string_view>::format(s, ctx);
+        }
+    };
+} // namespace std
 
 #endif

@@ -4,7 +4,7 @@
  * 与日志有关的函数库
  * @author aaaa0ggmc
  * @last-date 2025/04/04
- * @date 2026/07/28
+ * @date 2026/10/26
  * @version 5.0
  * @copyright Copyright(C)2025
  ********************************
@@ -425,7 +425,7 @@ namespace alib5{
         if(cfg.gen_date){
             static thread_local time_t old_time = 0;
             time_t rawtime;
-            time(&rawtime);
+            std::time(&rawtime);
             if(rawtime != old_time){
                 struct tm ptminfo;
                 #ifdef __linux

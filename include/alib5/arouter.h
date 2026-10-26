@@ -3,7 +3,7 @@
  * @brief Tree-based path router with full/any match rules, cursor-driven traversal and configurable dispatch results.
  * 简单的路径分发器
  * @author aaaa0ggmc
- * @date 2026/06/18
+ * @date 2026/10/26
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -25,6 +25,12 @@ namespace alib5{
             int64_t id;
             Dispatcher(int64_t i = 0):id(i){}
             operator int64_t(){return id;}
+
+            /// @brief 写入日志目标 / write into a log-like target (alib6 parity)
+            template<class Target>
+            void write_to_log(Target& target) const {
+                std::format_to(std::back_inserter(target), "Dispatcher({})", id);
+            }
         };
         /// 此处路径的规则，目前分两种
         /// Any 表示此处随意匹配
@@ -79,7 +85,7 @@ namespace alib5{
         RouterNode root;
 
         struct ALIB5_API DispatchResult{
-            std::vector<RouterNode::Dispatcher> dispatches;
+            std::pmr::vector<RouterNode::Dispatcher> dispatches;
             std::pmr::unordered_map<
                 std::pmr::string,
                 std::pmr::string,    
@@ -89,6 +95,20 @@ namespace alib5{
             std::pmr::vector<panalyser_t> depth_analysers;
             std::pmr::vector<std::string_view> remains; // head为最后一个层级的起始子
             std::pmr::vector<std::string_view> routes;
+
+            /// @brief alib6 parity: 结果集全面 PMR 化，可指定内存资源（默认资源）。
+            explicit DispatchResult(std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE)
+                : dispatches(__a), keys(__a), depth_analysers(__a), remains(__a), routes(__a) {}
+
+            /// @brief 写入日志目标 / write into a log-like target
+            template<class Target>
+            void write_to_log(Target& target) const {
+                std::format_to(
+                    std::back_inserter(target),
+                    "DispatchResult(dispatches={}, keys={}, remains={})",
+                    dispatches.size(), keys.size(), remains.size()
+                );
+            }
         };
 
         struct MatchSettings{
@@ -115,13 +135,14 @@ namespace alib5{
             Node ALIB5_API Group(std::string_view name,std::optional<RouterNode::Dispatcher> dispatch = std::nullopt);
 
             inline void dispatch(RouterNode::Dispatcher disp){
-                panic_debug(!parent,"Invalid group context");
+                // alib6 parity: release 下同样生效（panic_debug 在 NDEBUG 下会被移除）
+                panic_if(!parent,"Invalid group context");
                 [[unlikely]] if(!parent)return;
                 parent->dispatcher = disp;
             }
 
             inline void rule(RouterNode::MatchRule rule){
-                panic_debug(!parent,"Invalid group context");
+                panic_if(!parent,"Invalid group context");
                 [[unlikely]] if(!parent)return;
                 parent->rule = rule;
             }
@@ -139,7 +160,8 @@ namespace alib5{
         };
 
         inline void clear(){
-            root = RouterNode{};
+            // alib6 parity: 清空时保留原分配器
+            root = RouterNode{root.children.get_allocator().resource()};
         }
 
         inline Node Group(std::string_view name,std::optional<RouterNode::Dispatcher> dispatch = std::nullopt){
@@ -153,7 +175,6 @@ namespace alib5{
             JudgeFn Judge,
             RoamerFn Roamer
         >  DispatchResult match(panalyser_t parser,Judge && Fn,Roamer && Rn,bool remove_head) ALIB5_NOEXCEPT;
-        
         template<
             MatchSettings settings = default_match_settings,
             JudgeFn Judge,
@@ -190,13 +211,14 @@ namespace alib5{
         JudgeFn Judge,
         RoamerFn Roamer 
     > inline Router::DispatchResult Router::match(panalyser_t parser,Judge && Fn,Roamer && Rn,bool remove_head) ALIB5_NOEXCEPT{
-        DispatchResult result;
+        DispatchResult result(root.children.get_allocator().resource());
         // 移除掉最开始的命令头
         // 一般为CLI的时候用到
         // 比如git remove XXX --> remove XXX
         // 这样的话就算程序改名字了还是可以锁定树的
         // 但是如果你是做带命令行的程序的话其实是不需要remove的
-        if(remove_head)parser.inputs.erase(parser.inputs.begin());
+        // alib6 parity: inputs 为空时不得 erase(begin())，否则越界
+        if(remove_head && !parser.inputs.empty())parser.inputs.erase(parser.inputs.begin());
         pcursor_t c = parser.as_cursor();
         RouterNode * focus = &root;
 

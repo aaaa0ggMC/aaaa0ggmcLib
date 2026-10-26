@@ -5,6 +5,8 @@
 #include <gtest/gtest.h>
 #include "pmr_tracker.h"
 #include <alib5/compact/load_config.h>
+#include <alib5/aio.h>
+#include <filesystem>
 #include <string>
 
 namespace {
@@ -92,6 +94,107 @@ TEST(CompactTest, LoadConfigReturningTReportsViaInvokeError) {
     EXPECT_EQ(error_hits, 1);
 
     set_fast_error_callback(nullptr);
+}
+
+TEST(CompactTest, LoadConfigReturningTReportsViaErrorWrapper) {
+    using namespace alib5;
+    alib5::Error err;
+
+    // 失败: 返回默认构造的 T，并把 Result 诊断上报给 ErrorWrapper（alib6 形状）
+    auto cfg = compact::load_config_from_memory<ServerCfg>(
+        R"({"host":"h","port":"bad"})",
+        ALIB5_DEFAULT_MEMORY_RESOURCE,
+        false,
+        alib5::ErrorWrapper(err)
+    );
+    EXPECT_EQ(cfg.host, "127.0.0.1");
+    EXPECT_EQ(cfg.port, 8080);
+    ASSERT_TRUE(err.has_error());
+    EXPECT_EQ(err[0].code, err_config_error);
+    EXPECT_NE(err[0].message.find("Validator::Result"), std::string::npos);
+
+    // 成功: 不上报
+    err.clear();
+    auto ok = compact::load_config_from_memory<ServerCfg>(
+        R"({"host":"h","port":1})",
+        ALIB5_DEFAULT_MEMORY_RESOURCE,
+        false,
+        alib5::ErrorWrapper(err)
+    );
+    EXPECT_EQ(ok.port, 1);
+    EXPECT_FALSE(err.has_error());
+}
+
+TEST(CompactTest, LoadConfigFromMissingFileViaErrorWrapper) {
+    using namespace alib5;
+    alib5::Error err;
+    auto cfg = compact::load_config_from_file<ServerCfg>(
+        "/definitely/not/here.json",
+        ALIB5_DEFAULT_MEMORY_RESOURCE,
+        false,
+        alib5::ErrorWrapper(err)
+    );
+    EXPECT_EQ(cfg.port, 8080);
+    ASSERT_TRUE(err.has_error());
+    EXPECT_NE(err[0].message.find("configuration file not found"), std::string::npos);
+}
+
+TEST(CompactTest, LoadConfigIgnoreMissing) {
+    using namespace alib5;
+    // ignore_missing = true：schema 中缺席的键不算错误（稀疏配置）
+    ServerCfg cfg;
+    auto r = compact::load_config_from_memory<ServerCfg>(
+        R"({"host":"only-host"})", cfg, ALIB5_DEFAULT_MEMORY_RESOURCE, true);
+    EXPECT_TRUE(r.success);
+    EXPECT_EQ(cfg.host, "only-host");
+    EXPECT_EQ(cfg.port, 8080); // schema 默认值注入
+
+    // ignore_missing = false：缺席的必填键报错
+    ServerCfg strict;
+    auto strict_result = compact::load_config_from_memory<ServerCfg>(
+        R"({"host":"only-host"})", strict, ALIB5_DEFAULT_MEMORY_RESOURCE, false);
+    EXPECT_FALSE(strict_result.success);
+    EXPECT_FALSE(strict_result.recorded_errors.empty());
+}
+
+TEST(CompactTest, LoadConfigFromEntrySource) {
+    using namespace alib5;
+    const char* path = "/tmp/opencode/alib5_load_config_entry_test.json";
+    {
+        FILE* f = std::fopen(path, "w");
+        ASSERT_NE(f, nullptr);
+        std::fputs(R"({"host":"entry.host","port":4321})", f);
+        std::fclose(f);
+    }
+
+    auto entry = io::load_entry(path, false);
+    ASSERT_FALSE(entry.invalid());
+
+    ServerCfg cfg;
+    auto r = compact::load_config_from_entry<ServerCfg>(entry, cfg);
+    EXPECT_TRUE(r.success);
+    EXPECT_EQ(cfg.host, "entry.host");
+    EXPECT_EQ(cfg.port, 4321);
+
+    // 无效 entry 直接失败
+    auto invalid_entry = io::load_entry("/definitely/not/here.json", false);
+    ServerCfg cfg2;
+    auto r2 = compact::load_config_from_entry<ServerCfg>(invalid_entry, cfg2);
+    EXPECT_FALSE(r2.success);
+
+    std::filesystem::remove(path);
+}
+
+TEST(CompactTest, LoadConfigFromAdataSource) {
+    using namespace alib5;
+    dadata_t doc(ALIB5_DEFAULT_MEMORY_RESOURCE);
+    ASSERT_TRUE(doc.load_from_memory(R"({"host":"adata.host","port":5555})"));
+
+    ServerCfg cfg;
+    auto r = compact::load_config_from_adata<ServerCfg>(doc, cfg);
+    EXPECT_TRUE(r.success);
+    EXPECT_EQ(cfg.host, "adata.host");
+    EXPECT_EQ(cfg.port, 5555);
 }
 
 TEST(CompactTest, PMRMemoryIsolationAndLeakCheck) {

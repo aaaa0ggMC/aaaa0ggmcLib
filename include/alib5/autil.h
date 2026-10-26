@@ -2,7 +2,7 @@
  * @file autil.h
  * @brief Utility library providing practical functions. / 工具库，提供实用函数。
  * @author aaaa0ggmc
- * @date 2026/06/10
+ * @date 2026/10/26
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -32,6 +32,10 @@
 #include <variant>
 #include <vector>
 #include <sys/types.h>
+#include <ctime>
+#include <memory>
+#include <iterator>
+#include <stdfloat>
 
 #include <alib5/detail/abase.h>
 #include <alib5/detail/aerr_id.h>
@@ -54,6 +58,12 @@
  * 虽然其实这个没啥用，但是这个还是指定了默认情况下alib5使用的内存资源
  */
 #define ALIB5_DEFAULT_MEMORY_RESOURCE std::pmr::get_default_resource()
+
+/// std::format 格式化失败时的兜底文案（对齐 alib6 `ALIB6_STR_FAILED_TO_FORMAT`；
+/// 完整定义见 aerror.h，此处提前占位以便 ext::to_string 使用）。
+#ifndef ALIB5_STR_FAILED_TO_FORMAT
+#define ALIB5_STR_FAILED_TO_FORMAT "Failed to format target "
+#endif
 
 #define CAT(a, b) a##b
 #define CAT_2(a, b) CAT(a, b)
@@ -91,6 +101,119 @@ inline T& operator|=(T& t, R&& r) {
 }
 
 namespace alib5 {
+
+    /// @brief 前向声明（完整定义见 aerror.h）；ext::to_T 的 alib6 形状重载需要按值传参。
+    struct ErrorWrapper;
+
+    // ==================== 定长基本数值与系统类型别名 (alib6 core:types 回移) ====================
+
+    /// 定长有符号整数 / fixed-width signed integers
+    using i8    = std::int8_t;
+    using i16   = std::int16_t;
+    using i32   = std::int32_t;
+    using i64   = std::int64_t;
+    using isize = std::ptrdiff_t;
+    using iptr  = std::intptr_t;
+
+    /// 定长无符号整数 / fixed-width unsigned integers
+    using u8    = std::uint8_t;
+    using u16   = std::uint16_t;
+    using u32   = std::uint32_t;
+    using u64   = std::uint64_t;
+    using usize = std::size_t;
+    using uptr  = std::uintptr_t;
+
+    /// 128 位整数支持 (GCC/Clang 扩展) / 128-bit integers
+#if defined(__SIZEOF_INT128__)
+    using i128  = __int128_t;
+    using u128  = __uint128_t;
+#endif
+
+    /// 定长浮点类型 (<stdfloat>, C++23/C++26) / fixed-width floating point types
+#if defined(__STDCPP_FLOAT16_T__)
+    using f16   = std::float16_t;
+#endif
+
+#if defined(__STDCPP_BFLOAT16_T__)
+    using bf16  = std::bfloat16_t;
+#endif
+
+#if defined(__STDCPP_FLOAT32_T__)
+    using f32   = std::float32_t;
+#else
+    using f32   = float;
+#endif
+
+#if defined(__STDCPP_FLOAT64_T__)
+    using f64   = std::float64_t;
+#else
+    using f64   = double;
+#endif
+
+#if defined(__STDCPP_FLOAT128_T__)
+    using f128  = std::float128_t;
+#elif defined(__SIZEOF_FLOAT128__) || (defined(__GNUC__) && defined(__x86_64__))
+    using f128  = __float128;
+#endif
+
+    /// 字节与内存大小别名 / byte & memory size aliases
+    using byte      = std::byte;
+    /// @note 与 detail/abase.h 的全局 ::mem_bytes 同宽；符号性对齐 alib6（无符号）。
+    using mem_bytes = std::size_t;
+
+    /// 编译期位宽断言（定义 ALIB5_FLAG_NO_STRICT_TYPE_CHECK 可禁用）
+#ifndef ALIB5_FLAG_NO_STRICT_TYPE_CHECK
+    static_assert(sizeof(i8) == 1,   "i8 must be 1 byte");
+    static_assert(sizeof(i16) == 2,  "i16 must be 2 bytes");
+    static_assert(sizeof(i32) == 4,  "i32 must be 4 bytes");
+    static_assert(sizeof(i64) == 8,  "i64 must be 8 bytes");
+
+    static_assert(sizeof(u8) == 1,   "u8 must be 1 byte");
+    static_assert(sizeof(u16) == 2,  "u16 must be 2 bytes");
+    static_assert(sizeof(u32) == 4,  "u32 must be 4 bytes");
+    static_assert(sizeof(u64) == 8,  "u64 must be 8 bytes");
+
+    static_assert(sizeof(f32) == 4,  "f32 must be 4 bytes");
+    static_assert(sizeof(f64) == 8,  "f64 must be 8 bytes");
+    static_assert(sizeof(byte) == 1, "byte must be 1 byte");
+
+#if defined(__SIZEOF_INT128__)
+    static_assert(sizeof(i128) == 16, "i128 must be 16 bytes");
+    static_assert(sizeof(u128) == 16, "u128 must be 16 bytes");
+#endif
+
+#if defined(__STDCPP_FLOAT16_T__)
+    static_assert(sizeof(f16) == 2,  "f16 must be 2 bytes");
+#endif
+#if defined(__STDCPP_BFLOAT16_T__)
+    static_assert(sizeof(bf16) == 2, "bf16 must be 2 bytes");
+#endif
+#if defined(f128) || defined(__STDCPP_FLOAT128_T__) || defined(__SIZEOF_FLOAT128__)
+    static_assert(sizeof(f128) == 16, "f128 must be 16 bytes");
+#endif
+#endif
+
+    // ==================== 概念与内存资源 (alib6 core:concepts / core:memory 回移) ====================
+
+    /**
+     * @brief 封装 Convertible To 类型可转换概念
+     * @par Original Comment (alib6):
+     * 封装 Convertible To 类型可转换概念
+     */
+    template<class T, class V>
+    concept Cast = std::convertible_to<T, V>;
+
+    /// @brief 多态内存资源别名 / polymorphic memory resource alias
+    using memory_resource = std::pmr::memory_resource;
+
+    /**
+     * @brief 获取默认内存资源
+     * @par Original Comment (alib6):
+     * 获取默认内存资源
+     */
+    [[nodiscard]] inline memory_resource* get_default_resource() {
+        return std::pmr::get_default_resource();
+    }
 
     /**
      * @brief Default reserved size for pushing error strings.
@@ -364,6 +487,49 @@ namespace alib5 {
          */
         template<class T> 
         auto to_T(std::string_view v, std::from_chars_result* result = nullptr) ALIB5_NOEXCEPT;
+
+        /**
+         * @brief Converts string_view to other types (alib6 shape: diagnostics via ErrorWrapper).
+         * @par Original Comment (alib6):
+         * 将字符串转换为基础算术类型或布尔值 (支持 ErrorWrapper 报警)
+         * @note 与上面的 `to_T(v, from_chars_result*)` 重载并存：两参调用时第二个实参
+         * 决定走哪一条路径，既有调用方行为不变。定义见 aerror.h。
+         */
+        template<class T>
+        auto to_T(std::string_view v, ErrorWrapper err);
+
+        /**
+         * @brief 将数据安全转换为 PMR 字符串（alib6 形状重载）
+         * @par Original Comment (alib6):
+         * 将数据安全转换为 PMR 字符串
+         */
+        template<class T>
+        [[nodiscard]] inline std::pmr::string to_string(const T& v, std::pmr::memory_resource* mem) ALIB5_NOEXCEPT {
+            using DecayT = std::decay_t<T>;
+            if constexpr (Cast<T, std::string_view>) {
+                return std::pmr::string(std::string_view(v), mem);
+            } else if constexpr (std::same_as<DecayT, bool>) {
+                return std::pmr::string(v ? "true" : "false", mem);
+            } else if constexpr (std::same_as<DecayT, char>) {
+                return std::pmr::string(1, v, mem);
+            } else if constexpr (std::integral<DecayT>) {
+                char cbuf[32];
+                auto res = std::to_chars(cbuf, cbuf + sizeof(cbuf), v);
+                return std::pmr::string(cbuf, static_cast<usize>(res.ptr - cbuf), mem);
+            } else if constexpr (std::floating_point<DecayT>) {
+                char cbuf[64];
+                auto res = std::to_chars(cbuf, cbuf + sizeof(cbuf), v);
+                return std::pmr::string(cbuf, static_cast<usize>(res.ptr - cbuf), mem);
+            } else {
+                std::pmr::string str(mem);
+                try {
+                    std::format_to(std::back_inserter(str), "{}", v);
+                } catch (...) {
+                    str = ALIB5_STR_FAILED_TO_FORMAT;
+                }
+                return str;
+            }
+        }
     
         template<bool copy = true, class... Args> 
         auto _to_string(std::string_view fmt, Args&&... args);
@@ -396,18 +562,28 @@ namespace alib5 {
          * @brief Defer Manager, similar to C++'s atexit approach.
          * @par Original Comment:
          * DeferManager,类似c++ atexit的方式
+         * @note alib6 parity: 内部容器改为 PMR deque，支持注入内存资源，
+         * 并新增 clear()（丢弃未执行回调，析构时不再执行）。
          */
         struct DeferManager {
         private:
             /**
-             * @brief No need for pmr here, deemed unnecessary.
+             * @brief 使用 PMR 分配，跟随调用方内存池。
              * @par Original Comment:
-             * 这个就不pmr了,感觉没啥必要
+             * 这个也pmr了,alib6对齐
              */
-            std::deque<std::move_only_function<void(void)>> defer_mgr;
+            std::pmr::deque<std::move_only_function<void(void)>> defer_mgr;
         public:
+            explicit DeferManager(std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE)
+                : defer_mgr(__a) {}
+
             void defer(std::move_only_function<void(void)> function) {
                 defer_mgr.emplace_back(std::move(function));
+            }
+
+            /// @brief 丢弃全部未执行的回调（析构时不再执行） / drop pending callbacks
+            void clear() noexcept {
+                defer_mgr.clear();
             }
 
             ~DeferManager() {
@@ -426,6 +602,100 @@ namespace alib5 {
                 }
             }
         };
+    }
+
+    /// @brief alib6 形状别名：`alib5::DeferManager`（与 `alib5::misc::DeferManager` 同一类型）
+    using DeferManager = misc::DeferManager;
+
+    // ==================== 时间格式化与耗时度量 (alib6 core:time 回移) ====================
+
+    /// @brief 时间工具命名空间（alib6 `alib6::time` 形状） / time helpers
+    namespace time {
+        /**
+         * @brief 获取当前时间的格式化字符串 (YYYY-MM-DD HH:MM:SS)
+         * @par Original Comment (alib6):
+         * 获取当前时间的格式化字符串 (YYYY-MM-DD HH:MM:SS)
+         */
+        [[nodiscard]] inline std::pmr::string get_time(
+            std::pmr::memory_resource* mem = get_default_resource()) {
+            std::pmr::string buffer(mem);
+            std::time_t rawtime;
+            struct std::tm ptminfo{};
+            std::time(&rawtime);
+
+#ifdef _WIN32
+            localtime_s(&ptminfo, &rawtime);
+#else
+            localtime_r(&rawtime, &ptminfo);
+#endif
+
+            std::format_to(
+                std::back_inserter(buffer),
+                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+                ptminfo.tm_year + 1900,
+                ptminfo.tm_mon + 1,
+                ptminfo.tm_mday,
+                ptminfo.tm_hour,
+                ptminfo.tm_min,
+                ptminfo.tm_sec
+            );
+            return buffer;
+        }
+
+        /**
+         * @brief 对耗时进行自适应单位归一化换算 (s, ms, us, ns)
+         * @par Original Comment (alib6):
+         * 对耗时进行自适应单位归一化换算 (s, ms, us, ns)
+         */
+        [[nodiscard]] inline std::pair<double, std::string_view> normalize_elapse(double t_ms) noexcept {
+            usize mindex = normalize_elapse_ms_index;
+            while (mindex > 0 && mindex < (normalize_elapse_movers.size() - 1)) {
+                if (t_ms < 1.0) {
+                    mindex += 1;
+                    t_ms *= 1000.0;
+                } else if (t_ms >= 1000.0) {
+                    mindex -= 1;
+                    t_ms /= 1000.0;
+                } else {
+                    break;
+                }
+            }
+            return {t_ms, normalize_elapse_movers[mindex]};
+        }
+
+        /**
+         * @brief 格式化秒数为可读持续时间 (如: 1y 2d 3h 4m 5s)
+         * @par Original Comment (alib6):
+         * 格式化秒数为可读持续时间 (如: 1y 2d 3h 4m 5s)
+         * @note alib6 parity: 修正了旧版 hour%60 / day%24 / year%356 的换算出错，
+         * 非正数统一返回 "0s"。
+         */
+        [[nodiscard]] inline std::pmr::string format_duration(
+            i64 total_secs,
+            std::pmr::memory_resource* mem = get_default_resource()) {
+            std::pmr::string buffer(mem);
+            if (total_secs <= 0) {
+                buffer = "0s";
+                return buffer;
+            }
+
+            i64 sec  = total_secs % 60; total_secs /= 60;
+            i64 min  = total_secs % 60; total_secs /= 60;
+            i64 hour = total_secs % 24; total_secs /= 24;
+            i64 day  = total_secs % 365;
+            i64 year = total_secs / 365;
+
+            if (year > 0) std::format_to(std::back_inserter(buffer), "{}y ", year);
+            if (day > 0)  std::format_to(std::back_inserter(buffer), "{}d ", day);
+            if (hour > 0) std::format_to(std::back_inserter(buffer), "{}h ", hour);
+            if (min > 0)  std::format_to(std::back_inserter(buffer), "{}m ", min);
+            if (sec > 0 || buffer.empty()) std::format_to(std::back_inserter(buffer), "{}s", sec);
+
+            if (!buffer.empty() && buffer.back() == ' ') {
+                buffer.pop_back();
+            }
+            return buffer;
+        }
     }
 
     /// @brief String manipulation functions. / 字符串处理函数
@@ -488,11 +758,105 @@ namespace alib5 {
         }
 
         /**
+         * @brief 去除左端空白字符（返回原 string_view 切片，零分配）
+         * @par Original Comment (alib6):
+         * 去除左端空白字符
+         */
+        [[nodiscard]] inline constexpr std::string_view trim_left(std::string_view input) noexcept {
+            constexpr std::string_view blanks = "\f\v\r\t\n ";
+            auto head = input.find_first_not_of(blanks);
+            if (head == std::string_view::npos) return "";
+            return input.substr(head);
+        }
+
+        /**
+         * @brief 去除右端空白字符（返回原 string_view 切片，零分配）
+         * @par Original Comment (alib6):
+         * 去除右端空白字符
+         */
+        [[nodiscard]] inline constexpr std::string_view trim_right(std::string_view input) noexcept {
+            constexpr std::string_view blanks = "\f\v\r\t\n ";
+            auto tail = input.find_last_not_of(blanks);
+            if (tail == std::string_view::npos) return "";
+            return input.substr(0, tail + 1);
+        }
+
+        //// 以下为 alib6 形状的 PMR 重载（返回拥有内存的 pmr 对象，可指定内存资源）。
+        //// 旧的无分配器重载全部保留：AGE 等既有消费者行为不变。
+
+        /**
+         * @brief 分割字符串（按字符串分隔符，返回 PMR 切片数组）
+         * @par Original Comment (alib6):
+         * 分割字符串 (按字符串分隔符，返回 PMR 切片数组)
+         */
+        [[nodiscard]] ALIB5_API std::pmr::vector<std::string_view> split(
+            std::string_view source,
+            std::string_view sep,
+            std::pmr::memory_resource* mem
+        ) ALIB5_NOEXCEPT;
+
+        /**
+         * @brief 分割字符串（按单字符分隔符）
+         * @par Original Comment (alib6):
+         * 分割字符串 (按单字符分隔符)
+         */
+        [[nodiscard]] inline std::pmr::vector<std::string_view> split(
+            std::string_view source,
+            char sep,
+            std::pmr::memory_resource* mem
+        ) ALIB5_NOEXCEPT {
+            return str::split(source, std::string_view(&sep, 1), mem);
+        }
+
+        /**
+         * @brief 转大写字符串（PMR 版本）
+         * @par Original Comment (alib6):
+         * 转大写字符串
+         */
+        [[nodiscard]] ALIB5_API std::pmr::string to_upper(
+            std::string_view input,
+            std::pmr::memory_resource* mem
+        ) ALIB5_NOEXCEPT;
+
+        /**
+         * @brief 转小写字符串（PMR 版本）
+         * @par Original Comment (alib6):
+         * 转小写字符串
+         */
+        [[nodiscard]] ALIB5_API std::pmr::string to_lower(
+            std::string_view input,
+            std::pmr::memory_resource* mem
+        ) ALIB5_NOEXCEPT;
+
+        /**
+         * @brief 解析转义字符串（PMR 版本，如 \\n -> 换行, \\uXXXX -> UTF-8, \\xHH -> 十六进制）
+         * @par Original Comment (alib6):
+         * 解析转义字符串 (如 \\n -> 换行, \\uXXXX -> UTF-8, \\xHH -> 十六进制)
+         */
+        [[nodiscard]] ALIB5_API std::pmr::string unescape(
+            std::string_view in,
+            std::pmr::memory_resource* mem
+        ) ALIB5_NOEXCEPT;
+
+        /**
+         * @brief 对字符串进行转义序列化（PMR 版本）
+         * @par Original Comment (alib6):
+         * 对字符串进行转义序列化
+         */
+        [[nodiscard]] ALIB5_API std::pmr::string escape(
+            std::string_view in,
+            bool ensure_ascii,
+            std::pmr::memory_resource* mem
+        ) ALIB5_NOEXCEPT;
+
+        /**
          * @brief Simple string constant pool.
          * @par Original Comment:
          * 简易的字符串常量池
+         * @note alib6 parity: 模板参数增加默认值 `std::pmr::string`，
+         * 因此 `StringPool` 可以直接使用（旧写法 `StringPool<std::pmr::string>` 不受影响）。
          */
-        template<IsStringLike T>
+        template<IsStringLike T = std::pmr::string>
         struct StringPool {
             std::pmr::unordered_set<
                 T,
@@ -518,6 +882,14 @@ namespace alib5 {
 
     /// @brief File IO functions. / 文件io函数
     namespace io {
+#ifdef _WIN32
+        /// @brief 路径分隔符 / path separator
+        constexpr char path_sep = '\\';
+#else
+        /// @brief 路径分隔符 / path separator
+        constexpr char path_sep = '/';
+#endif
+
         /**
          * @brief Reads entire file contents into output.
          * @par Original Comment:
@@ -530,9 +902,24 @@ namespace alib5 {
          * @brief Writes data to a file.
          * @par Original Comment:
          * 写入文件
+         * @note alib6 parity: 形参改为 `const T&`（旧的非 const 引用调用全部兼容），
+         * 并放宽到任意「可转为 string_view」或「有 data()/size()」的类型。
          */
-        template<CanExtendString T> 
-        size_t write_all(std::string_view path, T& input);
+        template<class T>
+        size_t write_all(std::string_view path, const T& input);
+
+        /**
+         * @brief 简易读取文件内容，返回 PMR string（alib6 形状重载）
+         * @par Original Comment (alib6):
+         * 简易读取文件内容返回 PMR string
+         * @param read_count 读取字节数，0 表示整个文件 / bytes to read, 0 means whole file
+         * @param mem 结果使用的内存资源 / memory resource for the returned string
+         */
+        [[nodiscard]] ALIB5_API std::pmr::string read_all(
+            std::string_view path,
+            usize read_count = 0,
+            std::pmr::memory_resource* mem = ALIB5_DEFAULT_MEMORY_RESOURCE
+        ) ALIB5_NOEXCEPT;
         
         /**
          * @brief Holds file type and file name information.
@@ -581,7 +968,8 @@ namespace alib5 {
                 *this = entry;
             }
             
-            inline FileEntry() ALIB5_NOEXCEPT {}
+            inline FileEntry(std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE) ALIB5_NOEXCEPT
+                : path(__a), subs(__a), flat_subs(__a) {}
 
             /**
              * @brief Checks if the entry is invalid.
@@ -591,7 +979,6 @@ namespace alib5 {
             inline bool invalid() const {
                 return (type == not_found) || (!path.compare(""));
             }
-
             /**
              * @brief Checks if the entry is a directory.
              * @par Original Comment:
@@ -662,14 +1049,34 @@ namespace alib5 {
                 read(str, read_count);
                 return str;
             }
+
+            /**
+             * @brief Simpler version of reading data with an explicit memory resource (alib6 shape).
+             * @par Original Comment (alib6):
+             * 读取数据，比较简单的版本，固定返回pmr
+             */
+            [[nodiscard]] inline std::pmr::string read(
+                std::size_t read_count,
+                std::pmr::memory_resource* mem
+            ) const {
+                std::pmr::string str(mem);
+                read(str, read_count);
+                return str;
+            }
             
             /**
              * @brief Writes data into the file.
              * @par Original Comment:
              * 写入数据
              */
-            template<CanExtendString T> 
-            size_t write_all(T& output) const;
+            template<class T>
+            size_t write_all(const T& output) const;
+
+            /// @brief 写入日志目标 / write into a log-like target (alib6 parity)
+            template<class Target>
+            void write_to_log(Target& target) const {
+                std::format_to(std::back_inserter(target), "FileEntry(path=\"{}\", type={})", path, static_cast<int>(type));
+            }
 
             std::pmr::string path {ALIB5_DEFAULT_MEMORY_RESOURCE}; ///< File path / 文件路径
             Type type {not_found};                                 ///< File type / 类型
@@ -710,7 +1117,11 @@ namespace alib5 {
             }
         };
 
-        FileEntry ALIB5_API load_entry(std::string_view, bool force_existence = true) ALIB5_NOEXCEPT;
+        FileEntry ALIB5_API load_entry(
+            std::string_view,
+            bool force_existence = true,
+            std::pmr::memory_resource* mem = ALIB5_DEFAULT_MEMORY_RESOURCE
+        ) ALIB5_NOEXCEPT;
 
         /**
          * @brief Results of directory traversal.
@@ -734,6 +1145,10 @@ namespace alib5 {
              */
             std::pmr::vector<FileEntry> targets_absolute;
 
+            /// @brief 构造时可指定内存资源（默认资源） / allocator-aware construction
+            explicit TraverseData(std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE)
+                : root_absolute(__a), targets_absolute(__a) {}
+
             /**
              * @brief Retrieves relative path for a specific entry based on `root_absolute`.
              * @details You must guarantee that the entry comes from this traversed data itself.
@@ -741,9 +1156,32 @@ namespace alib5 {
              * 获取entry中对应的相对路径，相对于root
              * 这里你需要自己保证entry的来源是traverse data本身
              * 获取relative的方式为对path进行substr从而裁剪出相对路径
+             * @note alib6 parity: 增加 const 重载并在 entry.path 短于 root 时整体返回，
+             * 避免 substr 越界。
              */
             inline std::string_view try_get_relative(FileEntry& entry) {
-                return std::string_view(entry.path).substr(root_absolute.size());
+                if(entry.path.size() >= root_absolute.size()) {
+                    return std::string_view(entry.path).substr(root_absolute.size());
+                }
+                return std::string_view(entry.path);
+            }
+
+            /// @brief const 版本 / const overload
+            inline std::string_view try_get_relative(const FileEntry& entry) const {
+                if(entry.path.size() >= root_absolute.size()) {
+                    return std::string_view(entry.path).substr(root_absolute.size());
+                }
+                return std::string_view(entry.path);
+            }
+
+            /// @brief 写入日志目标 / write into a log-like target (alib6 parity)
+            template<class Target>
+            void write_to_log(Target& target) const {
+                std::format_to(
+                    std::back_inserter(target),
+                    "TraverseData(root=\"{}\", count={})",
+                    root_absolute, targets_absolute.size()
+                );
             }
 
             using cont = std::pmr::vector<FileEntry>; ///< Overrides std usage scenarios / 覆盖std使用场景
@@ -783,7 +1221,11 @@ namespace alib5 {
             std::vector<FileEntry::Type> keep { FileEntry::regular };
 
         private:
-            friend TraverseData ALIB5_API traverse_files(std::string_view, TraverseConfig) ALIB5_NOEXCEPT;
+            friend TraverseData ALIB5_API traverse_files(
+                std::string_view,
+                TraverseConfig,
+                std::pmr::memory_resource*
+            ) ALIB5_NOEXCEPT;
             
             /**
              * @brief Builds the allow array.
@@ -803,10 +1245,15 @@ namespace alib5 {
         /**
          * @brief Traverses files according to configuration.
          * @param file_path Supports relative and absolute paths. / 支持相对路径和绝对路径
+         * @param mem 结果使用的内存资源 / memory resource routed into entries
          * @par Original Comment:
          * 遍历文件
          */
-        TraverseData ALIB5_API traverse_files(std::string_view file_path, TraverseConfig config = TraverseConfig()) ALIB5_NOEXCEPT;
+        TraverseData ALIB5_API traverse_files(
+            std::string_view file_path,
+            TraverseConfig config = TraverseConfig(),
+            std::pmr::memory_resource* mem = ALIB5_DEFAULT_MEMORY_RESOURCE
+        ) ALIB5_NOEXCEPT;
     }
 
     namespace sys {
@@ -835,13 +1282,23 @@ namespace alib5 {
         std::string_view ALIB5_API get_cpu_brand() ALIB5_NOEXCEPT;
 
         /**
+         * @brief Retrieves the brand name of the system's CPU (PMR version, alib6 shape).
+         * @par Original Comment (alib6):
+         * 获取当前 CPU 品牌/型号字符串
+         * @param mem 结果使用的内存资源 / memory resource for the returned string
+         */
+        [[nodiscard]] ALIB5_API std::pmr::string get_cpu_brand(
+            std::pmr::memory_resource* mem
+        ) ALIB5_NOEXCEPT;
+
+        /**
          * @brief Structure mapping memory usage details. Unit is bytes.
          * @par Original Comment:
          * 内存占用结构体,单位byte
          */
         struct ALIB5_API ProgramMemUsage {
-            mem_bytes memory;       ///< Memory usage / 内存占用
-            mem_bytes virt_memory;  ///< Virtual memory usage / 虚拟内存占用
+            mem_bytes memory { 0 };       ///< Memory usage / 内存占用
+            mem_bytes virt_memory { 0 };  ///< Virtual memory usage / 虚拟内存占用
         };
 
         /**
@@ -856,13 +1313,13 @@ namespace alib5 {
              * @par Original Comment:
              * 占用百分比,详情有注意事项 @attention Linux上等于 physicalUsed/physicalTotal,Windows上使用API提供的dwMemoryLoad
              */
-            unsigned int percent;     
-            mem_bytes physical_total; ///< Total physical memory / 物理内存总值
-            mem_bytes virtual_total;  ///< Total virtual memory. Fixed to 0 on Linux temporarily. / 虚拟内存总值，Linux上暂时固定为0
-            mem_bytes physical_used;  ///< Used physical memory / 物理内存占用值
-            mem_bytes virtual_used;   ///< Used virtual memory. Fixed to 0 on Linux temporarily. / 虚拟内存占用值，Linux上暂时固定为0
-            mem_bytes page_total;     ///< Total paging file size. Serves as SwapSize on Linux. / 页面文件总值，Linux上为SwapSize
-            mem_bytes page_used;      ///< Used paging file size. Serves as SwapUsed on Linux. / 页面文件占用值,Linux上为SwapUsed
+            unsigned int percent { 0 };
+            mem_bytes physical_total { 0 }; ///< Total physical memory / 物理内存总值
+            mem_bytes virtual_total { 0 };  ///< Total virtual memory. Fixed to 0 on Linux temporarily. / 虚拟内存总值，Linux上暂时固定为0
+            mem_bytes physical_used { 0 };  ///< Used physical memory / 物理内存占用值
+            mem_bytes virtual_used { 0 };   ///< Used virtual memory. Fixed to 0 on Linux temporarily. / 虚拟内存占用值，Linux上暂时固定为0
+            mem_bytes page_total { 0 };     ///< Total paging file size. Serves as SwapSize on Linux. / 页面文件总值，Linux上为SwapSize
+            mem_bytes page_used { 0 };      ///< Used paging file size. Serves as SwapUsed on Linux. / 页面文件占用值,Linux上为SwapUsed
         };
 
         /**
@@ -887,8 +1344,8 @@ namespace alib5 {
 // -----------------------------------------------------------------------------
 namespace alib5 {
 
-    template<CanExtendString T> 
-    size_t io::write_all(std::string_view path, T& output) {
+    template<class T>
+    size_t io::write_all(std::string_view path, const T& output) {
         if(path.empty()) return std::variant_npos;
         // Fearful that path is sliced from a string, not building a string could cause errors.
         // 这里主要是惧怕path是从一段字符串截取下来的，不构建string会导致输出错误
@@ -897,13 +1354,20 @@ namespace alib5 {
             invoke_error(err_io_error, "Failed to open file {}!", path);
             return std::variant_npos;
         }
-        auto sz = std::fwrite(output.data(), sizeof(typename T::value_type), output.size(), f);
+        // alib6 parity: 字符串视图类走零拷贝快路径，其它连续容器按 value_type 写出
+        usize written = 0;
+        if constexpr (std::convertible_to<const T&, std::string_view>) {
+            std::string_view sv(output);
+            written = std::fwrite(sv.data(), sizeof(char), sv.size(), f);
+        } else if constexpr (requires { output.data(); output.size(); }) {
+            written = std::fwrite(output.data(), sizeof(typename T::value_type), output.size(), f);
+        }
         std::fclose(f);
-        return sz;
+        return written;
     }
 
-    template<CanExtendString T> 
-    size_t io::FileEntry::write_all(T& input) const {
+    template<class T>
+    size_t io::FileEntry::write_all(const T& input) const {
         return alib5::io::write_all(path, input);
     }
 
@@ -1051,6 +1515,14 @@ namespace alib5 {
             static_assert(IsStringLike<T>, "Failed to convert the value!");
         }
     }
+
+    /**
+     * @brief alib6 形状的 to_T：解析失败经 ErrorWrapper 上报（无宿主时按策略 panic/抛异常）。
+     * @note 只有第二个实参是 ErrorWrapper 时才会选中本重载；传 from_chars_result* 的旧路径不变。
+     * @note 定义见 aerror.h（需要 ErrorWrapper 完整类型）。
+     */
+    template<class T>
+    auto to_T(std::string_view v, ErrorWrapper err);
 }
 
 /// Vulkan and External handling / 处理Vulkan之类的

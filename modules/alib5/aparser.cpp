@@ -29,15 +29,17 @@ std::pmr::vector<panalyser_t> pparset_t::analyse_pipe(){
 
 /// 这里是为了方便直接生成sub analyser而不一定需要commit
 pparset_t::Analyser pcursor_t::sub() ALIB5_NOEXCEPT{
-    panic_debug(!matched, "Cursor context is invalid!");
+    // alib6 parity: 未匹配返回 invalid analyser，并夹紧取件数量
+    if(!matched)return invalid();
     if(applied)return Analyser(
         m_analyser.parser,
         *cached_data
     );
+    size_t take_count = std::min(cursor,data.size());
     return Analyser{
       m_analyser.parser,
       std::span(data.begin(),
-        data.begin() + cursor)  
+        data.begin() + take_count)
     };
 }
 
@@ -50,7 +52,8 @@ pparset_t::Analyser pcursor_t::invalid() ALIB5_NOEXCEPT{
 
 
 Parser::Analyser Parser::Analyser::Cursor::commit() ALIB5_NOEXCEPT{
-    panic_debug(!matched, "Cursor context is invalid!");
+    // alib6 parity: 未匹配的 cursor 提交返回 invalid analyser
+    if(!matched)return invalid();
     if(applied)return Analyser(
         m_analyser.parser,
         *cached_data
@@ -59,15 +62,20 @@ Parser::Analyser Parser::Analyser::Cursor::commit() ALIB5_NOEXCEPT{
     cached_data.emplace(
         m_analyser.parser.resource
     );
+    // alib6 parity: 夹紧取件数量，cursor 可能大于 data.size()
+    size_t take_count = std::min(cursor,data.size());
     cached_data->insert(
         cached_data->end(),
         data.begin(),
-        data.begin() + cursor);
+        data.begin() + take_count);
     
-    m_analyser.inputs.erase(
-        m_analyser.inputs.begin() + parent_index,
-        m_analyser.inputs.begin() + parent_index + cursor
-    );
+    if(parent_index < m_analyser.inputs.size()){
+        size_t erase_end = std::min(parent_index + take_count,m_analyser.inputs.size());
+        m_analyser.inputs.erase(
+            m_analyser.inputs.begin() + parent_index,
+            m_analyser.inputs.begin() + erase_end
+        );
+    }
     return Analyser(
         m_analyser.parser,
         *cached_data
@@ -75,54 +83,60 @@ Parser::Analyser Parser::Analyser::Cursor::commit() ALIB5_NOEXCEPT{
 }
 
 Parser::Analyser::Value Parser::Analyser::Cursor::peek() const ALIB5_NOEXCEPT{
-    panic_debug(!matched, "Cursor context is invalid!");
+    // alib6 parity: 未匹配的 cursor 一律返回 invalid，而不是去读 inputs 的数据
+    if(!matched)return Value(false);
     size_t cursor = this->cursor;
     if(!processed && prefix != ""){
-        auto s = data[cursor - 1];
-        if(s.starts_with(prefix)){
-            size_t sz = prefix.size();
-            // 尝试匹配optional
-            if(!opt_str.empty()){
-                if(s.substr(prefix.size()).starts_with(opt_str)){
-                    sz += opt_str.size();       
-                }else if(cursor < data.size() && data[cursor].starts_with(opt_str)){
-                    s = data[cursor++];
-                    sz = opt_str.size();
+        if(cursor > 0 && cursor - 1 < data.size()){
+            auto s = data[cursor - 1];
+            if(s.starts_with(prefix)){
+                size_t sz = prefix.size();
+                // 尝试匹配optional
+                if(!opt_str.empty()){
+                    if(s.substr(prefix.size()).starts_with(opt_str)){
+                        sz += opt_str.size();
+                    }else if(cursor < data.size() && data[cursor].starts_with(opt_str)){
+                        s = data[cursor++];
+                        sz = opt_str.size();
+                    }
                 }
+                // 完全匹配原本
+                s = str::trim(s.substr(sz));
+                if(!s.empty())return s;
+                // 否则回退到下面的
             }
-            // 完全匹配原本
-            s = str::trim(s.substr(sz));
-            if(!s.empty())return s;
-            // 否则回退到下面的                            
         }
     }
-    if(cursor >= data.size())return "";
+    if(cursor >= data.size())return Value(false);
     return data[cursor++];
 }
 
 Parser::Analyser::Value Parser::Analyser::Cursor::next() ALIB5_NOEXCEPT{
-    panic_debug(!matched, "Cursor context is invalid!");
+    // alib6 parity: 未匹配的 cursor 一律返回 invalid
+    if(!matched)return Value(false);
     if(!processed && prefix != ""){
         processed = true;
-        auto s = data[cursor - 1];
-        if(s.starts_with(prefix)){
-            size_t sz = prefix.size();
-            // 尝试匹配optional
-            if(!opt_str.empty()){
-                if(s.substr(prefix.size()).starts_with(opt_str)){
-                    sz += opt_str.size();       
-                }else if(cursor < data.size() && data[cursor].starts_with(opt_str)){
-                    s = data[cursor++];
-                    sz = opt_str.size();
+        if(cursor > 0 && cursor - 1 < data.size()){
+            auto s = data[cursor - 1];
+            if(s.starts_with(prefix)){
+                size_t sz = prefix.size();
+                // 尝试匹配optional
+                if(!opt_str.empty()){
+                    if(s.substr(prefix.size()).starts_with(opt_str)){
+                        sz += opt_str.size();
+                    }else if(cursor < data.size() && data[cursor].starts_with(opt_str)){
+                        s = data[cursor++];
+                        sz = opt_str.size();
+                    }
                 }
+                // 完全匹配原本
+                s = str::trim(s.substr(sz));
+                if(!s.empty())return s;
+                // 否则回退到下面的
             }
-            // 完全匹配原本
-            s = str::trim(s.substr(sz));
-            if(!s.empty())return s;
-            // 否则回退到下面的                            
         }
     }
-    if(cursor >= data.size())return "";
+    if(cursor >= data.size())return Value(false);
     return data[cursor++];
 }
 
@@ -138,11 +152,13 @@ std::pair<pvalue_t, pvalue_t> pcursor_t::peek_value_bundle(std::string_view opt)
 }
 
 std::pair<pvalue_t,pvalue_t> pcursor_t::next_value_bundle(std::string_view opt) ALIB5_NOEXCEPT{
-    panic_debug(!matched, "Cursor context is invalid!");
+    // alib6 parity: 未匹配或数据为空时返回双 invalid，避免越界读 data[cursor-1]
+    if(!matched)return {Value(false),Value(false)};
     if(prefix != "" && !processed){
         return {prefix,next()};
     }
     
+    if(cursor == 0 || cursor - 1 >= data.size())return {Value(false),Value(false)};
     auto s = data[cursor - 1];
     auto pos = s.find(opt);
     Value k (false);
@@ -262,7 +278,8 @@ void Parser::parse(std::string_view data,bool slice_args){
         bool string_mode = false;
         bool escape_mode = false;
         char meta_ch = '\0';
-        if(process[0] == '"'){
+        // alib6 parity: 空串直接返回，避免 process[0] 越界
+        if(!process.empty() && process[0] == '"'){
             string_mode = true;
             process = process.substr(1);
         }

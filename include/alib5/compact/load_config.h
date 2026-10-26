@@ -21,6 +21,10 @@
  * 2. 返回 T：`T load_config_from_xxx<Config>(源, allocator, ignore_missing)`
  *    失败时返回默认构造的 T，并经 invoke_error(err_config_error) 上报诊断。
  *    注意：该口味无法从参数推导 T，必须显式写 `alib5::compact::load_config_from_file<MyConfig>(...)`。
+ * 2b. 返回 T + ErrorWrapper（alib6 形状，显式四参）：
+ *    `T load_config_from_xxx<Config>(源, allocator, ignore_missing, ew)`
+ *    失败时返回默认构造的 T，并把 Result 诊断经 ErrorWrapper 上报（无宿主时按 alib5 错误策略处理）。
+ *    与 2 并存：不传 ew 的调用保持原有 invoke_error 行为不变。
  *
  * 约定：
  * - 生成的 Schema 编译失败属于 alib5 自身的 BUG（反射/注解问题），直接 panic，不当作配置错误。
@@ -34,6 +38,7 @@
 #include <alib5/adata.h>
 #include <alib5/aio.h>
 #include <alib5/adebug.h>
+#include <alib5/aerror.h>
 
 namespace alib5::compact_detail {
 
@@ -47,7 +52,20 @@ namespace alib5::compact_detail {
         }
     }
 
-    /// @brief 校验失败时把诊断（经 Result::write_to_log 渲染）上报出去
+    /// @brief 校验失败时把诊断（经 Result::write_to_log 渲染）上报给 ErrorWrapper（alib6 形状）
+    inline void report_failure(
+        const Validator::Result& result,
+        std::pmr::memory_resource* allocator,
+        ErrorWrapper& ew
+    ) {
+        if (result.success) return;
+
+        std::pmr::string diagnostics(allocator);
+        result.write_to_log(diagnostics);
+        ew.report(std::move(diagnostics), CodeWithLocation(err_config_error));
+    }
+
+    /// @brief 校验失败时把诊断经 invoke_error 上报（alib5 既有通道，保持不变）
     inline void report_failure(
         const Validator::Result& result,
         std::pmr::memory_resource* allocator
@@ -157,7 +175,7 @@ namespace alib5::compact {
         std::pmr::memory_resource* allocator = ALIB5_DEFAULT_MEMORY_RESOURCE,
         bool ignore_missing = false
     ) {
-        auto entry = io::load_entry(path, false);
+        auto entry = io::load_entry(path, false, allocator);
         if (entry.invalid()) {
             Validator::Result result(allocator);
             result.success = false;
@@ -168,7 +186,24 @@ namespace alib5::compact {
     }
 
     /**
-     * @brief 已解析数据树 -> 强类型配置 T（失败时返回默认值并上报）
+     * @brief 已解析数据树 -> 强类型配置 T（失败时返回默认值并经 ErrorWrapper 上报，alib6 形状）
+     * @note 与上面三参的旧口味并存：显式传入 ErrorWrapper 时走 alib6 的错误路径。
+     */
+    template<class T>
+    [[nodiscard]] T load_config_from_adata(
+        dadata_t& doc,
+        std::pmr::memory_resource* allocator,
+        bool ignore_missing,
+        ErrorWrapper ew
+    ) {
+        T cfg = compact_detail::make_config_storage<T>(allocator);
+        auto result = load_config_from_adata(doc, cfg, allocator, ignore_missing);
+        compact_detail::report_failure(result, allocator, ew);
+        return cfg;
+    }
+
+    /**
+     * @brief 内存中的配置文本 -> 强类型配置 T（失败时返回默认值并上报）
      */
     template<class T>
     [[nodiscard]] T load_config_from_adata(
@@ -199,6 +234,22 @@ namespace alib5::compact {
     }
 
     /**
+     * @brief 内存中的配置文本 -> 强类型配置 T（失败时返回默认值并经 ErrorWrapper 上报，alib6 形状）
+     */
+    template<class T, class DataParser = data::JSON>
+    [[nodiscard]] T load_config_from_memory(
+        std::string_view content,
+        std::pmr::memory_resource* allocator,
+        bool ignore_missing,
+        ErrorWrapper ew
+    ) {
+        T cfg = compact_detail::make_config_storage<T>(allocator);
+        auto result = load_config_from_memory<T, DataParser>(content, cfg, allocator, ignore_missing);
+        compact_detail::report_failure(result, allocator, ew);
+        return cfg;
+    }
+
+    /**
      * @brief FileEntry -> 强类型配置 T（失败时返回默认值并上报）
      */
     template<class T, class DataParser = data::JSON>
@@ -210,6 +261,22 @@ namespace alib5::compact {
         T cfg = compact_detail::make_config_storage<T>(allocator);
         auto result = load_config_from_entry<T, DataParser>(entry, cfg, allocator, ignore_missing);
         compact_detail::report_failure(result, allocator);
+        return cfg;
+    }
+
+    /**
+     * @brief FileEntry -> 强类型配置 T（失败时返回默认值并经 ErrorWrapper 上报，alib6 形状）
+     */
+    template<class T, class DataParser = data::JSON>
+    [[nodiscard]] T load_config_from_entry(
+        const io::FileEntry& entry,
+        std::pmr::memory_resource* allocator,
+        bool ignore_missing,
+        ErrorWrapper ew
+    ) {
+        T cfg = compact_detail::make_config_storage<T>(allocator);
+        auto result = load_config_from_entry<T, DataParser>(entry, cfg, allocator, ignore_missing);
+        compact_detail::report_failure(result, allocator, ew);
         return cfg;
     }
 
@@ -226,6 +293,22 @@ namespace alib5::compact {
         T cfg = compact_detail::make_config_storage<T>(allocator);
         auto result = load_config_from_file<T, DataParser>(path, cfg, allocator, ignore_missing);
         compact_detail::report_failure(result, allocator);
+        return cfg;
+    }
+
+    /**
+     * @brief 配置文件路径 -> 强类型配置 T（失败时返回默认值并经 ErrorWrapper 上报，alib6 形状）
+     */
+    template<class T, class DataParser = data::JSON>
+    [[nodiscard]] T load_config_from_file(
+        std::string_view path,
+        std::pmr::memory_resource* allocator,
+        bool ignore_missing,
+        ErrorWrapper ew
+    ) {
+        T cfg = compact_detail::make_config_storage<T>(allocator);
+        auto result = load_config_from_file<T, DataParser>(path, cfg, allocator, ignore_missing);
+        compact_detail::report_failure(result, allocator, ew);
         return cfg;
     }
 

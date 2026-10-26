@@ -425,6 +425,59 @@ TEST(ECSPort, MultiComponentViewQuery) {
     EXPECT_TRUE((em.view<Position, Velocity, Particle>().empty()));
 }
 
+TEST(ECSPort, MultiComponentViewRangeForIteration) {
+    // alib6 parity: View 支持结构化绑定的范围 for（回移 Iterator）。
+    EntityManager em;
+
+    Entity e1 = em.create_entity();
+    em.add_component<Position>(e1, 1.0f, 2.0f);
+    em.add_component<Velocity>(e1, 10.0f, 20.0f);
+
+    Entity e2 = em.create_entity();
+    em.add_component<Position>(e2, 5.0f, 6.0f);
+
+    Entity e3 = em.create_entity();
+    em.add_component<Position>(e3, 100.0f, 200.0f);
+    em.add_component<Velocity>(e3, 10.0f, 10.0f);
+
+    // 复用的 view 必须能看到新建实体
+    auto view = em.view<Position, Velocity>();
+    std::size_t visited = 0;
+    for (auto&& [entity, p, v] : view) {
+        (void)entity;
+        (void)p;
+        (void)v;
+        ++visited;
+    }
+    EXPECT_EQ(visited, 2u);
+
+    // 结构化绑定拿到的就是组件引用：写入必须落到组件池
+    for (auto&& [entity, p, v] : em.view<Position, Velocity>()) {
+        p.x += v.vx;
+        p.y += v.vy;
+    }
+    EXPECT_EQ(em.get_component_raw<Position>(e1)->x, 11.0f);
+    EXPECT_EQ(em.get_component_raw<Position>(e3)->y, 210.0f);
+    // 只有 Position 的实体不能被遍历到
+    EXPECT_EQ(em.get_component_raw<Position>(e2)->x, 5.0f);
+
+    // 销毁后视图必须立刻看不到
+    em.destroy_entity(e1);
+    visited = 0;
+    for (auto&& [entity, p, v] : view) {
+        (void)entity;
+        (void)p;
+        (void)v;
+        ++visited;
+    }
+    EXPECT_EQ(visited, 1u);
+
+    // begin() == end() 表示空视图
+    auto empty_view = em.view<Position, Velocity, Particle>();
+    EXPECT_EQ(empty_view.begin(), empty_view.end());
+    EXPECT_EQ(std::distance(empty_view.begin(), empty_view.end()), 0);
+}
+
 TEST(ECSPort, EntityWrapperHandleAPI) {
     EntityManager em;
 

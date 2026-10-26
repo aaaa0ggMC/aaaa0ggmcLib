@@ -2,12 +2,25 @@
  * @file aref.h
  * @brief Non-dangling indexed references into containers with single and multi-level access. / 不悬垂的容器索引引用，支持单层与多层访问。
  * @author aaaa0ggmc
- * @date 2026/06/18
- * @version 5.0
+ * @date 2026/10/26
+ * @version 5.5
  * @copyright Copyright(c) 2026
  *
  * @par Original Comment:
  * 不会悬垂的比较安全的容器数据wrapper,Release下单次性能损失为0.3ns
+ *
+ * @start-date 2025/11/08
+ *
+ * @note 本文件以 alib6 `alib6.core:ref` 为基准回移（去掉 module 语法、命名空间改回 alib5）：
+ *  - 新增 `IndexableContainer` 概念（比旧 `CanAccessItem` 更宽松，旧概念保留）。
+ *  - RefWrapper / MultiRefWrapper 补齐 const 重载、`operator*`、隐式引用转换、
+ *    `[]` / `()` 穿透、全套比较/算术/位运算穿透与 `write_to_log`。
+ *  - 越界检查由 `panic_debug`（NDEBUG 下被移除）升级为 `panic_if`（release 亦生效），
+ *    与 alib6 行为一致。
+ *  - 导航 API 采用 alib6 命名（next_element / prev_element / advance / offset_element /
+ *    parent / child / with_index / set_index / get_indices）；旧命名
+ *    （next_ref / prev_ref / advance_ref / offset_ref）与 MultiRefWrapper 上
+ *    `operator()` / `operator[]` 的旧导航语义全部保留（AGE 等既有消费者）。
  *
  * @start-date 2025/11/08
  *
@@ -45,7 +58,7 @@
  *     vana_ref = 0;
  * }).run(10'000,10'000) << endlog;
  * lg(LOG_INFO) << Benchmark([&new_ref]{
- *     new_ref = 0;
+ *    new_ref = 0;
  * }).run(10'000,10'000) << endlog;
  * lg(LOG_INFO) << Benchmark([&a]{
  *     a[0][1] = 0;
@@ -73,7 +86,10 @@
 #include <cassert>
 #include <utility>
 #include <cstddef>
+#include <cstdint>
+#include <array>
 #include <alib5/adebug.h>
+#include <alib5/autil.h>
 
 namespace alib5{
     /// @brief Concept requiring container @p T expose operator[], size(), empty(), value_type, and reference.
@@ -83,6 +99,18 @@ namespace alib5{
         t.empty();
         typename T::value_type;
         typename T::reference;
+    };
+
+    /**
+     * @brief 判定是否为支持随机索引、大小查询的容器概念（alib6 `IndexableContainer` 回移）。
+     * @details 比 CanAccessItem 更宽松：不要求 `reference` 成员类型，只要 `t[i]` 是合法表达式。
+     */
+    template<class T>
+    concept IndexableContainer = requires(T& t, usize i) {
+        t[i];
+        t.size();
+        t.empty();
+        typename T::value_type;
     };
 
     /// @brief Concept constraining to integer-like index types accepted by RefWrapper indexing.
@@ -104,7 +132,7 @@ namespace alib5{
      *
      * @tparam Cont
      */
-    template<CanAccessItem Cont> struct RefWrapper{
+    template<IndexableContainer Cont> struct RefWrapper{
         using BaseType = typename Cont::value_type;
         /// @brief Pointer to the owning container; caller must keep it alive. 容器的引用，所以你需要保证至少容器是存在的，嵌套容器就可能不太支持了
         ///
@@ -116,32 +144,37 @@ namespace alib5{
         std::size_t index { std::numeric_limits<size_t>::max() };
 
         /// @brief True when the current index still points to a live element. 确认现在是否还存在数据
-        inline bool has_data(){
-            return index < cont->size();
+        [[nodiscard]] inline bool has_data() const noexcept {
+            return cont && index < cont->size();
         }
 
         /// @brief True when cont is non-null and the index is in range. 综合确认是否有效
-        inline bool valid(){
-            if(cont){
-                return has_data();
-            }
-            return false;
+        [[nodiscard]] inline bool valid() const noexcept {
+            return has_data();
         }
 
-        /// @brief Return a reference to the element, with debug bounds checks. 获取当前的引用
-        inline auto& get() {
-            // debug下防止shrink
-            panic_debug(!cont,"Root container is empty!");
-            panic_debug(index >= cont->size(),"Index out of bounds!");
+        /// @brief Return a reference to the element, with release-safe bounds checks. 获取当前的引用
+        [[nodiscard]] inline decltype(auto) get() {
+            panic_if(!cont, "RefWrapper: root container pointer is null!");
+            panic_if(index >= cont->size(), "RefWrapper: index out of bounds!");
             return (*cont)[index];
         }
 
-        /// @brief Return a pointer to the element, with debug bounds checks.
-        inline auto* ptr() {
-            // debug下防止shrink
-            panic_debug(!cont,"Root container is empty!");
-            panic_debug(index >= cont->size(),"Index out of bounds!");
-            return &((*cont)[index]);
+        /// @brief const 版本 / const overload
+        [[nodiscard]] inline decltype(auto) get() const {
+            panic_if(!cont, "RefWrapper: root container pointer is null!");
+            panic_if(index >= cont->size(), "RefWrapper: index out of bounds!");
+            return (*cont)[index];
+        }
+
+        /// @brief Return a pointer to the element, with release-safe bounds checks.
+        [[nodiscard]] inline auto* ptr() {
+            return std::addressof(get());
+        }
+
+        /// @brief const 版本 / const overload
+        [[nodiscard]] inline const auto* ptr() const {
+            return std::addressof(get());
         }
 
         /// @brief Pointer access to the referenced element. 访问应用内部
@@ -149,11 +182,65 @@ namespace alib5{
             return &(get());
         }
 
+        /// @brief const 版本 / const overload
+        inline const auto* operator->() const {
+            return &(get());
+        }
+
+        // ==================== 解引用与原生引用穿透 (alib6 回移) ====================
+        /// @brief 解引用穿透 / dereference pass-through
+        inline decltype(auto) operator*() { return get(); }
+        /// @brief const 版本 / const overload
+        inline decltype(auto) operator*() const { return get(); }
+
+        /// @brief 隐式转换为被引用元素 / implicit conversion to the referenced element
+        inline operator decltype(std::declval<Cont&>()[0])() { return get(); }
+        /// @brief const 版本 / const overload
+        inline operator decltype(std::declval<const Cont&>()[0])() const { return get(); }
+
+        /// @brief 下标 [] 穿透 / subscript pass-through
+        template<class... Args>
+        inline decltype(auto) operator[](Args&&... args)
+            requires requires { get()[std::forward<Args>(args)...]; }
+        {
+            return get()[std::forward<Args>(args)...];
+        }
+
+        /// @brief const 版本 / const overload
+        template<class... Args>
+        inline decltype(auto) operator[](Args&&... args) const
+            requires requires { get()[std::forward<Args>(args)...]; }
+        {
+            return get()[std::forward<Args>(args)...];
+        }
+
+        /// @brief 调用 () 穿透 / call pass-through
+        template<class... Args>
+        inline decltype(auto) operator()(Args&&... args)
+            requires requires { get()(std::forward<Args>(args)...); }
+        {
+            return get()(std::forward<Args>(args)...);
+        }
+
+        /// @brief const 版本 / const overload
+        template<class... Args>
+        inline decltype(auto) operator()(Args&&... args) const
+            requires requires { get()(std::forward<Args>(args)...); }
+        {
+            return get()(std::forward<Args>(args)...);
+        }
+
         /// @brief Generate forwarding operators for arithmetic, assignment, and comparison.
         ///
         /// @par Original Comment:
         /// 尝试调用引用的赋值
         #define ALIB5_DEFINE_OP(op) \
+            template<class U> \
+            inline auto operator op(U&& val) const \
+                requires requires { get() op std::forward<U>(val); } \
+            { \
+                return get() op std::forward<U>(val); \
+            } \
             template<class U> \
             inline auto operator op(U&& val) \
                 requires requires { get() op std::forward<U>(val); } \
@@ -163,6 +250,11 @@ namespace alib5{
 
         ALIB5_DEFINE_OP(==);
         ALIB5_DEFINE_OP(<=>);
+        ALIB5_DEFINE_OP(!=);
+        ALIB5_DEFINE_OP(<);
+        ALIB5_DEFINE_OP(<=);
+        ALIB5_DEFINE_OP(>);
+        ALIB5_DEFINE_OP(>=);
 
         ALIB5_DEFINE_OP(=);
         ALIB5_DEFINE_OP(+=);
@@ -198,46 +290,63 @@ namespace alib5{
         /// @brief Post-decrement the referenced value.
         inline auto operator--(int) requires requires { get()--; } { return get()--; }
 
-        /// @brief Advance the index by one and return *this.
-        inline RefWrapper& next_ref() {
-            return set_index(index + 1);
+        /// @brief 写入日志目标 / write into a log-like target
+        template<class Target>
+        void write_to_log(Target& target) const {
+            if constexpr (requires(const BaseType& val, Target& tg) { val.write_to_log(tg); }) {
+                get().write_to_log(target);
+            } else if constexpr (std::formattable<BaseType, char>) {
+                std::format_to(std::back_inserter(target), "{}", get());
+            } else {
+                std::format_to(std::back_inserter(target), "RefWrapper(index={}, ptr={})", get_index(), static_cast<const void*>(ptr()));
+            }
         }
+
+        // ==================== 显式索引偏移与导航 API (alib6 命名) ====================
+        /// @brief Advance the index by one and return *this.
+        inline RefWrapper& next_element() { return set_index(index + 1); }
 
         /// @brief Step the index back by one and return *this.
-        inline RefWrapper& prev_ref() {
-            return set_index(index - 1);
-        }
+        inline RefWrapper& prev_element() { return set_index(index - 1); }
 
         /// @brief Shift the index by @p offset and return *this.
-        inline RefWrapper& advance_ref(int offset) {
-            return set_index(index + offset);
-        }
+        inline RefWrapper& advance(isize offset) { return set_index(static_cast<usize>(static_cast<isize>(index) + offset)); }
 
         /// @brief Return a new wrapper pointing @p offset slots away from this one.
-        [[nodiscard]] inline RefWrapper offset_ref(int offset) const {
+        [[nodiscard]] inline RefWrapper offset_element(isize offset) const {
             auto t = *this;
-            t.set_index(index + offset);
+            t.set_index(static_cast<usize>(static_cast<isize>(index) + offset));
             return t;
         }
 
-        /// @brief Set the index with debug bounds checks; returns *this for chaining.
+        /// @brief Set the index with release-safe bounds checks; returns *this for chaining.
         inline RefWrapper<Cont>& set_index(size_t index){
-            panic_debug(!cont,"Root container is empty!");
-            panic_debug(index >= cont->size(),"Index out of bounds!");
+            panic_if(!cont, "RefWrapper: root container pointer is null!");
+            panic_if(index >= cont->size(), "RefWrapper: index out of bounds!");
             this->index = index;
             return *this;
         }
 
         /// @brief Return the current index.
-        inline size_t get_index(){
+        [[nodiscard]] inline size_t get_index() const noexcept {
             return index;
         }
+
+        //// 旧命名保留（AGE 等既有消费者） ////
+        /// @brief 旧命名，等价 next_element() / legacy alias
+        inline RefWrapper& next_ref() { return next_element(); }
+        /// @brief 旧命名，等价 prev_element() / legacy alias
+        inline RefWrapper& prev_ref() { return prev_element(); }
+        /// @brief 旧命名，等价 advance() / legacy alias
+        inline RefWrapper& advance_ref(int offset) { return advance(offset); }
+        /// @brief 旧命名，等价 offset_element() / legacy alias
+        [[nodiscard]] inline RefWrapper offset_ref(int offset) const { return offset_element(offset); }
     };
 
-    /// @brief Build a single-level RefWrapper for @p cont at @p index, with debug bounds check.
-    template<CanAccessItem Cont> auto
+    /// @brief Build a single-level RefWrapper for @p cont at @p index, with release-safe bounds check.
+    template<IndexableContainer Cont> auto
         ref(Cont & cont,size_t index){
-        panic_debug(index >= cont.size(),"Index out of bounds!");
+        panic_if(index >= cont.size(),"ref: index out of bounds!");
         return RefWrapper<Cont>{ &cont , index};
     }
 
@@ -252,98 +361,181 @@ namespace alib5{
      * @tparam Cont 容器类型
      * @tparam N 访问层数
      */
-    template<CanAccessItem Cont,size_t N> struct MultiRefWrapper{
+    template<IndexableContainer Cont,size_t N> struct MultiRefWrapper{
         using value_type = Cont::value_type;
         /// @brief Pointer to the root container; caller must keep it alive. 底层容器，需要保证不悬垂
-        Cont * cont;
+        Cont * cont { nullptr };
         /// @brief Per-level indices into nested containers. 存储索引的数组
-        std::array<size_t,N> indices;
+        std::array<size_t,N> indices {};
     private:
 
         /// @brief Recursively walk indices, returning a reference to the innermost element. 递归获取对象，每次都会进行一次检查
-        template<CanAccessItem ICont,size_t Depth = 0>
-            auto& get_raw(ICont & ucont){
-            panic_debug(indices[Depth] >= ucont.size(),"Index out of bounds!");
+        template<class CurrentCont,size_t Depth = 0>
+            decltype(auto) get_raw(CurrentCont & ucont){
+            panic_if(indices[Depth] >= ucont.size(), "MultiRefWrapper: index out of bounds at current depth!");
             // 到达索引最内层，由于set_indices已经保证层数匹配
             if constexpr(Depth == N-1){
                 return ucont[indices[Depth]];
-            }else return get_raw<typename ICont::value_type,Depth+1>(ucont[indices[Depth]]);
+            }else return get_raw<std::remove_cvref_t<decltype(ucont[indices[Depth]])>,Depth+1>(ucont[indices[Depth]]);
+        }
+
+        /// @brief const 版本 / const overload
+        template<class CurrentCont,size_t Depth = 0>
+            decltype(auto) get_raw(const CurrentCont & ucont) const {
+            panic_if(indices[Depth] >= ucont.size(), "MultiRefWrapper: index out of bounds at current depth!");
+            if constexpr(Depth == N-1){
+                return ucont[indices[Depth]];
+            }else return get_raw<std::remove_cvref_t<decltype(ucont[indices[Depth]])>,Depth+1>(ucont[indices[Depth]]);
         }
 
         /// @brief Base case: assign the final index. 最后一层调用
-        template<CanAccessItem ICont,size_t Index = 0,IsNumber Arg> void
-            set_indices_raw(ICont& c,Arg&& index){
-            panic_debug(index >= c.size(),"Index out of bounds!");
-            indices[Index] = std::forward<Arg>(index);
+        template<class CurrentCont,size_t Depth = 0,std::integral Arg> void
+            set_indices_raw(CurrentCont& c,Arg&& index){
+            panic_if(static_cast<usize>(index) >= c.size(), "MultiRefWrapper: index out of bounds at current depth!");
+            indices[Depth] = static_cast<usize>(index);
         }
 
         /// @brief Recursive step: assign each index with bounds checks against the matching level. 递归设置索引 每次都会进行一次检查
-        template<CanAccessItem ICont,size_t Index = 0,IsNumber Arg,IsNumber... Args> void
-            set_indices_raw(ICont & c,Arg&& index,Args&&... iss){
-            // 说明此时有附加参数但是没有对应层数
-            static_assert(CanAccessItem<typename ICont::value_type>,"Too many indices! Your ref is too deep for the container!");
-            panic_debug(index >= c.size(),"Index out of bounds!");
-            indices[Index] = std::forward<Arg>(index);
-            set_indices_raw<typename ICont::value_type,Index+1,Args...>(c[index],std::forward<Args>(iss)...); // 递归检测
+        template<class CurrentCont,size_t Depth = 0,std::integral Arg,std::integral... Args> void
+            set_indices_raw(CurrentCont & c,Arg&& index,Args&&... iss){
+            panic_if(static_cast<usize>(index) >= c.size(), "MultiRefWrapper: index out of bounds at current depth!");
+            indices[Depth] = static_cast<usize>(index);
+            set_indices_raw<std::remove_cvref_t<decltype(c[index])>,Depth+1,Args...>(c[index],std::forward<Args>(iss)...); // 递归检测
         }
 
     public:
-        /// @brief Down-cast a deeper MultiRefWrapper, copying its leading indices.
-        template<size_t N2> MultiRefWrapper(MultiRefWrapper<Cont,N2> & c1):cont(c1.cont){
-            static_assert(N2 >= N,"Cannot lowercast the container!");
-            std::copy(c1.indices.begin(),c1.indices.end(),indices.begin());
+        /// @brief Down-cast a deeper MultiRefWrapper, copying its leading indices. 往上面走一层
+        template<size_t N2> MultiRefWrapper(const MultiRefWrapper<Cont,N2> & c1) requires (N2 >= N):cont(c1.cont){
+            std::copy_n(c1.indices.begin(),N,indices.begin());
         }
 
-        /// @brief Up-cast by appending one more index to a shallower MultiRefWrapper.
-        template<size_t dummy> MultiRefWrapper(MultiRefWrapper<Cont,dummy> & c1,size_t index):cont(c1.cont){
-            static_assert(N == dummy+1,"Cannot uppercast the container!");
-            std::copy(c1.indices.begin(),c1.indices.end(),indices.begin());
+        /// @brief Up-cast by appending one more index to a shallower MultiRefWrapper. 往下走一层
+        template<size_t dummy> MultiRefWrapper(const MultiRefWrapper<Cont,dummy> & c1,size_t index) requires (N == dummy+1):cont(c1.cont){
+            std::copy_n(c1.indices.begin(),dummy,indices.begin());
 
-            assert(index < c1.get().size());
+            panic_if(index >= c1.get().size(),"MultiRefWrapper: index out of bounds at current depth!");
             indices[N-1] = index;
         }
 
         /// @brief Construct a multi-level reference over @p c at the given indices. 构造引用对象
-        template<IsNumber... Args> inline MultiRefWrapper(Cont & c,Args&&... val):cont(&c){
+        template<std::integral... Args> inline MultiRefWrapper(Cont & c,Args&&... val):cont(&c){
             set_indices(std::forward<Args>(val)...);
         }
 
         /// @brief Return a reference to the innermost addressed element. 获取内存对象
-        inline auto& get(){
-            panic_debug(!cont, "Root container is empty!");
+        [[nodiscard]] inline decltype(auto) get(){
+            panic_if(!cont, "MultiRefWrapper: root container pointer is null!");
+            return get_raw<Cont,0>(*cont);
+        }
+
+        /// @brief const 版本 / const overload
+        [[nodiscard]] inline decltype(auto) get() const {
+            panic_if(!cont, "MultiRefWrapper: root container pointer is null!");
             return get_raw<Cont,0>(*cont);
         }
 
         /// @brief Re-assign all indices, with per-level bounds checks. 设置索引
-        template<IsNumber... Args> inline void
+        template<std::integral... Args> inline void
             set_indices(Args&&... iss){
-            panic_debug(!cont, "Root container is empty!");
+            panic_if(!cont, "MultiRefWrapper: root container pointer is null!");
             set_indices_raw<Cont,0,Args...>(*cont,std::forward<Args>(iss)...); // 递归检测
         }
+
+        /// @brief 解引用穿透 / dereference pass-through
+        [[nodiscard]] inline decltype(auto) operator*() { return get(); }
+        /// @brief const 版本 / const overload
+        [[nodiscard]] inline decltype(auto) operator*() const { return get(); }
 
         /// @brief Pointer access to the innermost element. 获取当前对象
         inline auto* operator->(){
             return &get();
         }
 
-        /// @brief Return a shallower MultiRefWrapper addressing one fewer level. 往上面走一层
-        inline auto operator()(){
-            static_assert(N != 1,"You have reached to the root of the container!");
+        /// @brief const 版本 / const overload
+        inline const auto* operator->() const {
+            return &get();
+        }
+
+        /// @brief 隐式转换为被引用元素 / implicit conversion to the innermost element
+        inline operator decltype(auto)() { return get(); }
+        /// @brief const 版本 / const overload
+        inline operator decltype(auto)() const { return get(); }
+
+        // ==================== 显式层级与索引导航 API (alib6 命名) ====================
+        /// @brief 向上回溯一层父容器引用 / one level up
+        [[nodiscard]] inline auto parent() const requires (N > 1) {
             return MultiRefWrapper<Cont,N-1>(*this);
         }
 
-        /// @brief Return a copy with the innermost index replaced by @p index. 设置当前层索引
-        inline auto operator()(size_t index){
+        /// @brief 向下深入一层子容器引用 / one level down
+        [[nodiscard]] inline auto child(size_t next_index) const {
+            return MultiRefWrapper<Cont,N+1>(*this,next_index);
+        }
+
+        /// @brief 返回替换最内层索引的新引用对象 / copy with a new innermost index
+        [[nodiscard]] inline auto with_index(size_t index) const {
             MultiRefWrapper<Cont,N> ret(*this);
             ret.indices[N-1] = index;
-            // 安全检测在get里面做
             return ret;
         }
 
-        /// @brief Return a deeper MultiRefWrapper appending @p index as a new innermost level. 往下走一层
+        /// @brief 步进当前最内层索引 (+1) / step innermost index
+        inline MultiRefWrapper& next_element() {
+            return set_index(indices[N-1] + 1);
+        }
+
+        /// @brief 步退当前最内层索引 (-1) / step back innermost index
+        inline MultiRefWrapper& prev_element() {
+            return set_index(indices[N-1] - 1);
+        }
+
+        /// @brief 偏移当前最内层索引 (+offset) / shift innermost index
+        inline MultiRefWrapper& advance(isize offset) {
+            return set_index(static_cast<usize>(static_cast<isize>(indices[N-1]) + offset));
+        }
+
+        /// @brief 返回偏移当前最内层索引后的新引用对象 / shifted copy
+        [[nodiscard]] inline MultiRefWrapper offset_element(isize offset) const {
+            auto t = *this;
+            t.set_index(static_cast<usize>(static_cast<isize>(indices[N-1]) + offset));
+            return t;
+        }
+
+        /// @brief 设置最内层索引（带越界校验） / set innermost index
+        inline MultiRefWrapper& set_index(size_t new_index) {
+            indices[N-1] = new_index;
+            (void)get(); // 触发越界断言校验
+            return *this;
+        }
+
+        /// @brief 当前最内层索引 / innermost index
+        [[nodiscard]] inline size_t get_index() const noexcept {
+            return indices[N-1];
+        }
+
+        /// @brief 全部层级的索引数组 / all per-level indices
+        [[nodiscard]] inline const std::array<size_t,N>& get_indices() const noexcept {
+            return indices;
+        }
+
+        //// 旧导航语义保留 ////
+        /// @brief 返回浅一层引用（旧语义，等价 parent()） / legacy: one level up
+        inline auto operator()(){
+            static_assert(N != 1,"You have reached to the root of the container!");
+            return parent();
+        }
+
+        /// @brief 返回替换最内层索引的新引用（旧语义，等价 with_index()） / legacy: with_index
+        inline auto operator()(size_t index){
+            return with_index(index);
+        }
+
+        /// @brief 返回深一层引用（旧语义，等价 child()） / legacy: one level down
+        /// @note 与 alib6 的 `operator[]` 穿透语义冲突：alib5 保留旧导航语义，
+        /// 需要 alib6 穿透行为的调用方请改用显式 `child()` 或先 `get()` 再下标。
         inline auto operator[](size_t index){
-            static_assert(CanAccessItem<value_type>,"Too many indices! Your ref is too deep for the container!");
-            return MultiRefWrapper<Cont,N+1>(*this,index);
+            static_assert(IndexableContainer<value_type>,"Too many indices! Your ref is too deep for the container!");
+            return child(index);
         }
 
         /// @brief Assign to the innermost element.
@@ -355,10 +547,24 @@ namespace alib5{
         {
             return get() = std::forward<U>(val);
         }
+
+        /// @brief 写入日志目标 / write into a log-like target
+        template<class Target>
+        void write_to_log(Target& target) const {
+            using ref_t = decltype(std::declval<const MultiRefWrapper>().get());
+            using val_t = std::remove_cvref_t<ref_t>;
+            if constexpr (requires(const val_t& val, Target& tg) { val.write_to_log(tg); }) {
+                get().write_to_log(target);
+            } else if constexpr (std::formattable<val_t, char>) {
+                std::format_to(std::back_inserter(target), "{}", get());
+            } else {
+                std::format_to(std::back_inserter(target), "MultiRefWrapper(ptr={})", static_cast<const void*>(std::addressof(get())));
+            }
+        }
     };
 
     /// @brief Build a MultiRefWrapper over @p cont with one index per nested level. 获取多层container的引用
-    template<CanAccessItem Cont,IsNumber... Args> auto
+    template<IndexableContainer Cont,std::integral... Args> auto
         refs(Cont & cont,Args&&... indices){
         return MultiRefWrapper<Cont,sizeof...(Args)>(cont,std::forward<Args>(indices)...);
     }

@@ -113,8 +113,8 @@ void io::TraverseConfig::build() ALIB5_NOEXCEPT{
     }
 }
 
-io::FileEntry io::load_entry(std::string_view path,bool force_existence) ALIB5_NOEXCEPT {
-    io::FileEntry entry;
+io::FileEntry io::load_entry(std::string_view path,bool force_existence,std::pmr::memory_resource* mem) ALIB5_NOEXCEPT {
+    io::FileEntry entry(mem);
     std::error_code ec;
     auto s = std::filesystem::status(path, ec);
 
@@ -156,9 +156,9 @@ void io::FileEntry::scan_subs() const{
         character,fifo,
         socket,unknown
     };
-    auto data = io::traverse_files(path,cfg);
+    auto data = io::traverse_files(path,cfg,subs.get_allocator().resource());
     for(auto& entry : data.targets_absolute){
-        std::pmr::string key(data.try_get_relative(entry),ALIB5_DEFAULT_MEMORY_RESOURCE);
+        std::pmr::string key(data.try_get_relative(entry),subs.get_allocator());
         subs.emplace(
             std::move(key),
             std::move(entry)
@@ -175,7 +175,7 @@ const io::FileEntry& io::FileEntry::operator()(std::string_view str) const{
     if(scanned)return (*this)[str];
     std::filesystem::path rpath(path);
     rpath /= str;
-    FileEntry entry = load_entry(rpath.string());
+    FileEntry entry = load_entry(rpath.string(),false,flat_subs.get_allocator().resource());
     if(entry.invalid())return gen_invalid();
     auto v = flat_subs.emplace(
         entry.path,
@@ -187,7 +187,7 @@ const io::FileEntry& io::FileEntry::operator()(std::string_view str) const{
 const io::FileEntry& io::FileEntry::operator[](std::string_view data) const{
     if(data.empty() || type != directory)return gen_invalid();
     if(!scanned)scan_subs();
-    std::pmr::string key(data,ALIB5_DEFAULT_MEMORY_RESOURCE);
+    std::pmr::string key(data,subs.get_allocator());
     // 对于文件夹可能需要额外处理
     auto it = subs.find(key);
     char ch = key.empty() ? '\0' : key.back();
@@ -206,8 +206,8 @@ const io::FileEntry& io::FileEntry::operator[](std::string_view data) const{
     return it->second;
 }
 
-io::TraverseData io::traverse_files(std::string_view file_path,TraverseConfig cfg) ALIB5_NOEXCEPT{
-    io::TraverseData ret;
+io::TraverseData io::traverse_files(std::string_view file_path,TraverseConfig cfg,std::pmr::memory_resource* mem) ALIB5_NOEXCEPT{
+    io::TraverseData ret(mem);
     auto root = std::filesystem::path(file_path);
     if(root.is_relative()){
         root = std::filesystem::current_path() / root;
@@ -215,7 +215,7 @@ io::TraverseData io::traverse_files(std::string_view file_path,TraverseConfig cf
     }else ret.root_absolute = root.string();
     if(ret.root_absolute.empty()){
         invoke_error(err_filesystem_error,"cannot locate root directory!");
-        return {};
+        return ret;
     }
     if(ret.root_absolute.back() != '/' && ret.root_absolute.back() != '\\'){
         ret.root_absolute.push_back(ALIB_PATH_SEP);
@@ -229,7 +229,7 @@ io::TraverseData io::traverse_files(std::string_view file_path,TraverseConfig cf
         invoke_error(err_filesystem_error,"\"{}\" is not a directory!",root.string());
     }else if(err){
         invoke_error(err_filesystem_error,err.message());
-        return {};
+        return ret;
     }
 
     int current_depth = 0;
@@ -254,7 +254,7 @@ io::TraverseData io::traverse_files(std::string_view file_path,TraverseConfig cf
 
             for(auto & sub : direc){
                 try{
-                    FileEntry entry;
+                    FileEntry entry(mem);
                     entry.type = (FileEntry::Type)sub.status().type();
                     entry.path = sub.path().string();
                     entry.last_write = sub.last_write_time();
@@ -306,31 +306,9 @@ io::TraverseData io::traverse_files(std::string_view file_path,TraverseConfig cf
 /// 返回格式化的当前时间
 std::string_view misc::get_time() ALIB5_NOEXCEPT {
     static thread_local std::pmr::string buffer (ALIB5_DEFAULT_MEMORY_RESOURCE);
-    static thread_local bool inited = [&]{
-        buffer.reserve(conf_generic_string_reserve_size);
-        return true;
-    }();
-
-    time_t rawtime;
-    struct tm ptminfo;
-    time(&rawtime);
-
-#ifdef _WIN32
-    localtime_s(&ptminfo,&rawtime);
-#else
-    localtime_r(&rawtime,&ptminfo);
-#endif 
-
-    buffer.clear();
-    std::format_to(std::back_inserter(buffer), 
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        ptminfo.tm_year + 1900, 
-        ptminfo.tm_mon + 1, 
-        ptminfo.tm_mday,
-        ptminfo.tm_hour, 
-        ptminfo.tm_min, 
-        ptminfo.tm_sec
-    );
+    // 单一实现位于 alib5::time::get_time（alib6 形状）；此处仅保留旧的
+    // string_view 视图语义（下一次调用前有效）。
+    buffer = time::get_time();
     return buffer;
 }
 
@@ -601,49 +579,255 @@ std::vector<std::string_view> str::split(std::string_view source,std::string_vie
 }
 
 std::pair<double,std::string_view> misc::normalize_elapse(double t){
-    int mindex = normalize_elapse_ms_index;
-    while(0 < mindex && mindex < (normalize_elapse_movers.size() - 1)){
-        if(t < 1){
-            mindex += 1;
-            t *= 1000;
-        }else if(t >= 1000){
-            mindex -= 1;
-            t /= 1000;
-        }else break;
-    }
-    return std::pair(t,std::string_view(normalize_elapse_movers[mindex]));
+    return time::normalize_elapse(t);
 }
 
 std::string_view misc::format_duration(int secs) ALIB5_NOEXCEPT{
     static thread_local std::pmr::string buffer (ALIB5_DEFAULT_MEMORY_RESOURCE);
-    static thread_local bool inited = [&]{
-        buffer.reserve(conf_generic_string_reserve_size);
-        return true;
-    }();
-    
-    int sec = secs % 60;
-    secs /= 60;
-    int min = secs % 60;
-    secs /= 60;
-    int hour= secs % 60;
-    secs /= 60;
-    int day = secs % 24;
-    secs /= 24;
-    int year = secs % 356;
-
-
-    buffer.clear();
-    #define GEN_V(year,s) if(year != 0){\
-        buffer += std::to_string(year);\
-        buffer += s " ";\
-    }
-    
-    GEN_V(year, "y");
-    GEN_V(day, "d");
-    GEN_V(hour, "h");
-    GEN_V(min, "m");
-    GEN_V(sec, "s");
-
-    #undef GEN_V
+    // 单一实现位于 alib5::time::format_duration（alib6 形状，修正了 hour/day/year 换算）；
+    // 此处仅保留旧的 string_view 视图语义。
+    buffer = time::format_duration(static_cast<i64>(secs));
     return buffer;
+}
+
+//// ==================== alib6 形状的 PMR 字符串重载 (alib6 core:str 回移) ====================
+
+std::pmr::vector<std::string_view> str::split(
+    std::string_view source,
+    std::string_view sep,
+    std::pmr::memory_resource* mem
+) ALIB5_NOEXCEPT {
+    std::pmr::vector<std::string_view> vec(mem);
+    if(sep.empty()){
+        vec.emplace_back(source);
+        return vec;
+    }
+
+    std::string_view finder = source;
+    const size_t step = sep.size();
+
+    while(true){
+        auto result = finder.find(sep);
+        if(result == finder.npos){
+            vec.emplace_back(finder);
+            break;
+        }
+        vec.emplace_back(finder.substr(0,result));
+        finder = finder.substr(result + step);
+    }
+    return vec;
+}
+
+std::pmr::string str::to_upper(std::string_view input,std::pmr::memory_resource* mem) ALIB5_NOEXCEPT {
+    std::pmr::string ret(mem);
+    ret.reserve(input.size());
+    for(char ch : input){
+        ret.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
+    }
+    return ret;
+}
+
+std::pmr::string str::to_lower(std::string_view input,std::pmr::memory_resource* mem) ALIB5_NOEXCEPT {
+    std::pmr::string ret(mem);
+    ret.reserve(input.size());
+    for(char ch : input){
+        ret.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    }
+    return ret;
+}
+
+std::pmr::string str::unescape(std::string_view in,std::pmr::memory_resource* mem) ALIB5_NOEXCEPT {
+    std::pmr::string buffer(mem);
+    buffer.reserve(in.size());
+
+    for (size_t i = 0; i < in.size(); ++i){
+        if(in[i] == '\\' && i + 1 < in.size()){
+            i++;
+            switch(in[i]){
+                case 'a':  buffer += '\a'; break;
+                case 'b':  buffer += '\b'; break;
+                case 'f':  buffer += '\f'; break;
+                case 'n':  buffer += '\n'; break;
+                case 'r':  buffer += '\r'; break;
+                case 't':  buffer += '\t'; break;
+                case 'v':  buffer += '\v'; break;
+                case 'e':  buffer += '\x1b'; break;
+                case '\\': buffer += '\\'; break;
+                case '\'': buffer += '\''; break;
+                case '\"': buffer += '\"'; break;
+                case 'x': {
+                    if(i + 1 < in.size() && std::isxdigit(static_cast<unsigned char>(in[i+1]))){
+                        int val = 0;
+                        for(int k = 0; k < 2 && i + 1 < in.size() && std::isxdigit(static_cast<unsigned char>(in[i+1])); ++k){
+                            char c = in[++i];
+                            val = val * 16 + (std::isdigit(static_cast<unsigned char>(c)) ? c - '0' : std::tolower(static_cast<unsigned char>(c)) - 'a' + 10);
+                        }
+                        buffer += static_cast<char>(val);
+                    }
+                    break;
+                }
+                case 'u':
+                case 'U': {
+                    int len = (in[i] == 'U') ? 8 : 4;
+                    if(i + len < in.size()){
+                        uint32_t val = 0;
+                        bool valid = true;
+                        for(int k = 1; k <= len; ++k){
+                            if(std::isxdigit(static_cast<unsigned char>(in[i+k]))){
+                                char c = in[i+k];
+                                val = val * 16 + (std::isdigit(static_cast<unsigned char>(c)) ? c - '0' : std::tolower(static_cast<unsigned char>(c)) - 'a' + 10);
+                            }else{
+                                valid = false;
+                                break;
+                            }
+                        }
+                        if(valid){
+                            i += len;
+                            if(val <= 0x7F){
+                                buffer += static_cast<char>(val);
+                            }else if(val <= 0x7FF){
+                                buffer += static_cast<char>(0xC0 | ((val >> 6) & 0x1F));
+                                buffer += static_cast<char>(0x80 | (val & 0x3F));
+                            }else if(val <= 0xFFFF){
+                                buffer += static_cast<char>(0xE0 | ((val >> 12) & 0x0F));
+                                buffer += static_cast<char>(0x80 | ((val >> 6) & 0x3F));
+                                buffer += static_cast<char>(0x80 | (val & 0x3F));
+                            }else if(val <= 0x10FFFF){
+                                buffer += static_cast<char>(0xF0 | ((val >> 18) & 0x07));
+                                buffer += static_cast<char>(0x80 | ((val >> 12) & 0x3F));
+                                buffer += static_cast<char>(0x80 | ((val >> 6) & 0x3F));
+                                buffer += static_cast<char>(0x80 | (val & 0x3F));
+                            }
+                            break;
+                        }
+                    }
+                    buffer += in[i];
+                    break;
+                }
+                default: {
+                    if(in[i] >= '0' && in[i] <= '7'){
+                        int val = 0;
+                        for (int k = 0; k < 3 && i < in.size() && (in[i] >= '0' && in[i] <= '7'); ++k){
+                            val = val * 8 + (in[i++] - '0');
+                        }
+                        i--;
+                        buffer += static_cast<char>(val);
+                    }else{
+                        buffer += in[i];
+                    }
+                }
+            }
+        }else{
+            buffer += in[i];
+        }
+    }
+    return buffer;
+}
+
+std::pmr::string str::escape(std::string_view in,bool ensure_ascii,std::pmr::memory_resource* mem) ALIB5_NOEXCEPT {
+    std::pmr::string buffer(mem);
+    buffer.reserve(in.size() + 16);
+
+    static const char* hex = "0123456789abcdef";
+
+    for (size_t i = 0; i < in.size(); ++i){
+        unsigned char c = in[i];
+        switch(c){
+            case '\"': buffer += "\\\""; break;
+            case '\\': buffer += "\\\\"; break;
+            case '\a': buffer += "\\a";  break;
+            case '\b': buffer += "\\b";  break;
+            case '\f': buffer += "\\f";  break;
+            case '\n': buffer += "\\n";  break;
+            case '\r': buffer += "\\r";  break;
+            case '\t': buffer += "\\t";  break;
+            case '\v': buffer += "\\v";  break;
+            case '\x1b': buffer += "\\e"; break;
+            default: {
+                if(c < 32 || c == 127){ // 控制字符使用 \xHH
+                    buffer += "\\x";
+                    buffer += hex[(c >> 4) & 0xF];
+                    buffer += hex[c & 0xF];
+                }else if(ensure_ascii && c >= 0x80){ // 处理 UTF-8 并转为 \u 或 \U
+                    uint32_t cp = 0;
+                    size_t len = 0;
+                    // 简单的 UTF-8 解码逻辑
+                    if((c & 0xE0) == 0xC0 && i + 1 < in.size()){
+                        cp = (c & 0x1F) << 6 | (in[++i] & 0x3F);
+                        len = 4; // \uXXXX
+                    }else if((c & 0xF0) == 0xE0 && i + 2 < in.size()){
+                        cp = (c & 0x0F) << 12 | ((in[i+1] & 0x3F) << 6) | (in[i+2] & 0x3F);
+                        i += 2; len = 4;
+                    }else if((c & 0xF8) == 0xF0 && i + 3 < in.size()){
+                        cp = (c & 0x07) << 18 | ((in[i+1] & 0x3F) << 12) | ((in[i+2] & 0x3F) << 6) | (in[i+3] & 0x3F);
+                        i += 3; len = 8; // \UXXXXXXXX
+                    }
+
+                    if(len == 4){
+                        buffer += "\\u";
+                        for(int k = 12; k >= 0; k -= 4) buffer += hex[(cp >> k) & 0xF];
+                    }else if(len == 8){
+                        buffer += "\\U";
+                        for(int k = 28; k >= 0; k -= 4) buffer += hex[(cp >> k) & 0xF];
+                    }else{
+                        // 非法 UTF-8 序列，退回到 \x 处理
+                        buffer += "\\x";
+                        buffer += hex[(c >> 4) & 0xF];
+                        buffer += hex[c & 0xF];
+                    }
+                }else{
+                    buffer += c;
+                }
+                break;
+            }
+        }
+    }
+    return buffer;
+}
+
+//// ==================== alib6 形状的系统信息重载 (alib6 core:sys 回移) ====================
+
+std::pmr::string sys::get_cpu_brand(std::pmr::memory_resource* mem) ALIB5_NOEXCEPT {
+#ifdef _WIN32
+    HKEY hKey;
+    if(RegOpenKeyExA(HKEY_LOCAL_MACHINE,"Hardware\\Description\\System\\CentralProcessor\\0",0,KEY_QUERY_VALUE,&hKey) == ERROR_SUCCESS){
+        char tchData[1024] = {0};
+        DWORD dwSize = sizeof(tchData);
+        if(RegQueryValueExA(hKey,"ProcessorNameString",0,nullptr,reinterpret_cast<LPBYTE>(tchData),&dwSize) == ERROR_SUCCESS){
+            RegCloseKey(hKey);
+            return std::pmr::string(tchData,mem);
+        }
+        RegCloseKey(hKey);
+    }
+    return std::pmr::string("Unknown",mem);
+#else
+    if(FILE* f = std::fopen("/proc/cpuinfo","r")){
+        char line[256];
+        std::pmr::string brand("Unknown",mem);
+        while(std::fgets(line,sizeof(line),f)){
+            std::string_view sv(line);
+            if(sv.starts_with("model name")){
+                auto pos = sv.find(':');
+                if(pos != std::string_view::npos){
+                    sv = sv.substr(pos + 1);
+                    while(!sv.empty() && (sv.front() == ' ' || sv.front() == '\t')) sv.remove_prefix(1);
+                    while(!sv.empty() && (sv.back() == '\n' || sv.back() == '\r' || sv.back() == ' ')) sv.remove_suffix(1);
+                    brand = std::pmr::string(sv,mem);
+                    break;
+                }
+            }
+        }
+        std::fclose(f);
+        return brand;
+    }
+    return std::pmr::string("Unknown",mem);
+#endif
+}
+
+//// ==================== alib6 形状的文件读取重载 (alib6 core:io 回移) ====================
+
+std::pmr::string io::read_all(std::string_view path,usize read_count,std::pmr::memory_resource* mem) ALIB5_NOEXCEPT {
+    io::FileEntry entry = io::load_entry(path,true,mem);
+    if(entry.invalid())return std::pmr::string(mem);
+    return entry.read(read_count,mem);
 }

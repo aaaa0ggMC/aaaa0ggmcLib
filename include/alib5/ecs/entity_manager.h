@@ -617,6 +617,58 @@ namespace alib5::ecs{
         constexpr explicit View(EntityManager& manager) noexcept : em(&manager) {}
 
         /**
+         * @brief 迭代器支持（alib6 回移）：支持结构化绑定
+         * `for (auto [e, compA, compB] : em.view<A, B>())`。
+         */
+        struct Iterator {
+            using iterator_category = std::forward_iterator_tag;
+            using difference_type = std::ptrdiff_t;
+            using value_type = std::tuple<Entity, Components&...>;
+
+            EntityManager* em{nullptr};
+            std::tuple<ComponentPool<Components>*...> pools{};
+            std::pmr::unordered_map<id_t, size_t>::const_iterator current_it{};
+            std::pmr::unordered_map<id_t, size_t>::const_iterator end_it{};
+
+            Iterator() = default;
+
+            Iterator(
+                EntityManager* m,
+                const std::tuple<ComponentPool<Components>*...>& p,
+                std::pmr::unordered_map<id_t, size_t>::const_iterator cur,
+                std::pmr::unordered_map<id_t, size_t>::const_iterator end
+            ) : em(m), pools(p), current_it(cur), end_it(end) {
+                advance_to_valid();
+            }
+
+            void advance_to_valid();
+
+            [[nodiscard]] decltype(auto) operator*() const;
+
+            Iterator& operator++() {
+                if (current_it != end_it) {
+                    ++current_it;
+                    advance_to_valid();
+                }
+                return *this;
+            }
+
+            Iterator operator++(int) {
+                Iterator tmp = *this;
+                ++(*this);
+                return tmp;
+            }
+
+            bool operator==(const Iterator& other) const noexcept {
+                return current_it == other.current_it;
+            }
+
+            bool operator!=(const Iterator& other) const noexcept {
+                return current_it != other.current_it;
+            }
+        };
+
+        /**
          * @brief High-performance traversal supporting func(Entity, Components&...)
          * and func(Components&...).
          */
@@ -684,11 +736,71 @@ namespace alib5::ecs{
 
         /// @brief Whether the query matches nothing.
         [[nodiscard]] bool empty() const { return count() == 0; }
+
+        /// @brief 范围 for 起点 / range-for begin (alib6 parity)
+        [[nodiscard]] Iterator begin() const;
+
+        /// @brief 范围 for 终点 / range-for end (alib6 parity)
+        [[nodiscard]] Iterator end() const;
     };
 
     template<class... Components>
     auto EntityManager::view() {
         return View<Components...>(*this);
+    }
+
+    //// View::Iterator 具体实现（alib6 manager.cppm 回移） ////
+    template<class... Components>
+    void View<Components...>::Iterator::advance_to_valid() {
+        while (current_it != end_it) {
+            id_t eid = current_it->first;
+            bool matches = (
+                ((std::get<ComponentPool<Components>*>(pools) != nullptr) && ...) &&
+                ((std::get<ComponentPool<Components>*>(pools)->has(eid)) && ...)
+            );
+            if (matches && em && em->is_valid(em->get_entity_by_id(eid))) {
+                break;
+            }
+            ++current_it;
+        }
+    }
+
+    template<class... Components>
+    decltype(auto) View<Components...>::Iterator::operator*() const {
+        id_t eid = current_it->first;
+        Entity ent = em->get_entity_by_id(eid);
+        return std::tuple<Entity, Components&...>(
+            ent,
+            std::get<ComponentPool<Components>*>(pools)->data[
+                *std::get<ComponentPool<Components>*>(pools)->try_get_slot(eid)
+            ]...
+        );
+    }
+
+    template<class... Components>
+    typename View<Components...>::Iterator View<Components...>::begin() const {
+        if (!em) return end();
+        std::tuple<ComponentPool<Components>*...> pools = {
+            em->template get_component_pool<Components>()...
+        };
+        bool all_exist = ((std::get<ComponentPool<Components>*>(pools) != nullptr) && ...);
+        if (!all_exist) return end();
+        bool any_empty = ((std::get<ComponentPool<Components>*>(pools)->size() == 0) || ...);
+        if (any_empty) return end();
+
+        auto* lead_pool = std::get<0>(pools);
+        return Iterator(em, pools, lead_pool->mapper.begin(), lead_pool->mapper.end());
+    }
+
+    template<class... Components>
+    typename View<Components...>::Iterator View<Components...>::end() const {
+        if (!em) return Iterator();
+        std::tuple<ComponentPool<Components>*...> pools = {
+            em->template get_component_pool<Components>()...
+        };
+        if (std::get<0>(pools) == nullptr) return Iterator();
+        auto* lead_pool = std::get<0>(pools);
+        return Iterator(em, pools, lead_pool->mapper.end(), lead_pool->mapper.end());
     }
 
     inline EntityWrapper EntityManager::wrap(const Entity& e) {

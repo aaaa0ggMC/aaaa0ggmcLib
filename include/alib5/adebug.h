@@ -3,7 +3,7 @@
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
  * @brief Lightweight assertion/panic helpers with optional stack traces for quick error checks. / 目标是提供简单可用的错误判断，适合我这种一般不调试的人
  * @version 5.0
- * @date 2026/06/18
+ * @date 2026/10/26
  * 
  * @copyright Copyright(c)2025 aaaa0ggmc
  * 
@@ -138,6 +138,26 @@ namespace alib5{
         std::string message = std::format("{}",std::forward<Arg>(arg));
         detail::internal_panic(message,source);
     }
+
+    /**
+     * @brief 带源码位置捕获的格式化字符串封装（alib6 core:debug 回移）。
+     * @details 允许在普通函数调用中无需宏即可捕获调用点的文件名与行号。
+     * @par Original Comment (alib6):
+     * 带源码位置捕获的格式化字符串封装（允许在函数调用时无宏捕获 source_location）
+     * @note alib5 既有 `panic` / `panicf` / `vpanicf` **宏** 与之同名：函数形态的同名
+     * 符号会被宏文本展开破坏，因此这里只回移 PanicFormat 载体本身（供 Error /
+     * ErrorWrapper 的格式化上报使用），不新增同名函数。冲突点见回移报告。
+     */
+    template<class... Args>
+    struct PanicFormat {
+        std::format_string<Args...> fmt;
+        std::source_location loc;
+
+        template<class Str>
+            requires std::constructible_from<std::format_string<Args...>, const Str&>
+        consteval PanicFormat(const Str& str, std::source_location loc = std::source_location::current()) noexcept
+            : fmt(str), loc(loc) {}
+    };
 };
 
 #ifndef ADEBUG_DISABLE_TOOLKIT_MACROS

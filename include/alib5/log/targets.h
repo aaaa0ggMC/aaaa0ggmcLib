@@ -257,7 +257,7 @@ namespace alib5{
                 noneed_update = true;
                 current_fp_delayed.clear();
 
-                time_t curtime = time(0);
+                time_t curtime = std::time(0);
 
                 std::vformat_to(std::back_inserter(current_fp_delayed),
                 config.filepath_fmt,std::make_format_args(curtime,rotate_index));

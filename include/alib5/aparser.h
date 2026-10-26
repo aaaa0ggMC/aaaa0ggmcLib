@@ -2,7 +2,7 @@
  * @file aparser.h
  * @brief Command-line tokenizer and progressive analyser with transactional cursors. / 命令行词法解析器，提供渐进式分析与事务性游标。
  * @author aaaa0ggmc
- * @date 2026/06/18
+ * @date 2026/10/26
  * @version 5.0
  * @copyright Copyright(c) 2026
  *
@@ -13,6 +13,7 @@
 #define ALIB5_APARSER
 #include <memory_resource>
 #include <alib5/autil.h>
+#include <alib5/aerror.h>
 #include <string_view>
 #include <alib5/adebug.h>
 #include <cstring>
@@ -41,17 +42,26 @@ namespace alib5{
         void ALIB5_API from_args(int argc,const char * argv[]) ALIB5_NOEXCEPT;
 
         /// @brief Return true if the head equals @p chead. 对头进行匹配
-        inline bool match(std::string_view chead){return chead == head;}
+        [[nodiscard]] inline bool match(std::string_view chead) const noexcept {return chead == head;}
         /// @brief Return true if the head matches any entry in @p cheads. 对头进行一系列匹配
-        inline bool match(std::span<const std::string_view> cheads){
+        [[nodiscard]] inline bool match(std::span<const std::string_view> cheads) const noexcept {
             for(auto h : cheads){
                 if(match(h))return true;
             }
             return false;
         }
         /// @brief Convenience overload accepting an initializer_list of candidate heads.
-        inline bool match(std::initializer_list<std::string_view> data){
+        [[nodiscard]] inline bool match(std::initializer_list<std::string_view> data) const noexcept {
             return match(std::span(data.begin(),data.end()));
+        }
+
+        /// @brief 写入日志目标 / write into a log-like target (alib6 parity)
+        template<class Target>
+        void write_to_log(Target& target) const {
+            std::format_to(
+                std::back_inserter(target),
+                "Parser(head=\"{}\", args_count={})", head, args.size()
+            );
         }
 
         /// @brief Progressive analyser over parser inputs supporting transactional cursors. 分析器，提供渐进式分析
@@ -75,9 +85,13 @@ namespace alib5{
             /// 但是这个命令行解释器本来也不是配置文件，不需要提供修改功能，因此单独出来
             struct Value{
                 /// @brief Whether the value carries valid data. bool
-                bool valid;
+                bool valid { false };
                 /// @brief Underlying string view payload. 数据
-                std::string_view data;
+                std::string_view data { "" };
+
+                /// @brief 默认构造为 invalid 值（alib6 parity）。
+                Value() = default;
+
                 /// @brief Construct a valid value from any string-like input. 构造数据
                 template<IsStringLike T> Value(T&& s):data(std::forward<T>(s)){
                     valid = true;
@@ -87,12 +101,12 @@ namespace alib5{
                     valid = false;
                 }
                 /// @brief Truthiness test backed by @ref valid. 转化为bool
-                operator bool() const{
+                [[nodiscard]] explicit operator bool() const{
                     return valid;
                 }
 
                 /// @brief Return the underlying string_view payload.
-                std::string_view view() const {
+                [[nodiscard]] std::string_view view() const {
                     return data;
                 }
 
@@ -102,6 +116,15 @@ namespace alib5{
                         invoke_error(err_format_error,"Value is invalid!");
                     }
                     return ext::to_T<T>(data);
+                }
+
+                /// @brief alib6 形状重载：转换失败经 ErrorWrapper 上报 / diagnostics via ErrorWrapper
+                template<class T> auto as(ErrorWrapper err){
+                    if(!valid){
+                        err.report("Parser::Value is invalid!");
+                        return T{};
+                    }
+                    return ext::to_T<T>(data,err);
                 }
 
                 /// @brief Convert to T returning @p default_val when invalid or unparseable. 转换，遇到问题选择默认值
@@ -132,6 +155,16 @@ namespace alib5{
                         return { v };
                     }
                     return { as<T>() };
+                }
+
+                /// @brief 写入日志目标 / write into a log-like target
+                template<class Target>
+                void write_to_log(Target& target) const {
+                    if(valid) {
+                        target.append(data);
+                    } else {
+                        target.append("<invalid>");
+                    }
                 }
 
                 /// @todo 留一个slot给validate
@@ -197,8 +230,9 @@ namespace alib5{
                     return *this;
                 }
 
-                /// @brief Return the head (first element) of the span, or empty value if span is empty. 获取当前的"头"
-                inline Value head() ALIB5_NOEXCEPT {return data.empty()? "" : data[0];}
+                /// @brief Return the head (first element) of the span, or an invalid value if span is empty. 获取当前的"头"
+                /// @note alib6 parity: 空 span 返回 invalid 值（旧实现返回 valid 的空串）。
+                inline Value head() ALIB5_NOEXCEPT {return data.empty()? Value(false) : Value(data[0]);}
                 /// @brief Mark this cursor as no longer matched. 终止事务
                 inline void abort(){
                     matched = false;
@@ -269,17 +303,27 @@ namespace alib5{
             }
 
             /// @brief Return the remaining inputs past the head. 尝试获取当前剩余的有效数据
-            inline std::span<std::string_view> peek_remains(){
+            /// @note alib6 parity: inputs 为空时返回空 span（旧实现会对 begin()+1 越界）。
+            inline std::span<std::string_view> peek_remains() {
+                if(inputs.size() <= 1)return {};
                 return std::span(inputs.begin()+1,inputs.end());
             }
+
+            /// @brief const 版本 / const overload
+            inline std::span<const std::string_view> peek_remains() const {
+                if(inputs.size() <= 1)return {};
+                return std::span<const std::string_view>(inputs.begin()+1,inputs.end());
+            }
             /// @brief Move remaining inputs out, clearing the cache. 返回剩余数据，同时清空缓存
+            /// @note alib6 parity: inputs 为空时返回空 vector，并走 parser 的分配器。
             inline std::pmr::vector<std::string_view> remains(){
-                std::pmr::vector<std::string_view> v(inputs.begin()+1,inputs.end());
+                if(inputs.size() <= 1)return std::pmr::vector<std::string_view>(parser.resource);
+                std::pmr::vector<std::string_view> v(inputs.begin()+1,inputs.end(),parser.resource);
                 inputs.erase(inputs.begin()+1,inputs.end());
                 return v;
             }
             /// @brief True when more than just the head remains. 判断当前的analyser是否还有有效数据
-            inline operator bool(){
+            [[nodiscard]] inline operator bool() const noexcept {
                 return inputs.size() > 1;
             }
 
