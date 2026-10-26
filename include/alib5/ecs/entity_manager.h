@@ -2,7 +2,7 @@
  * @file entity_manager.h
  * @brief Entity manager maintaining entities, component pools and dependency injection. / 实体管理
  * @author aaaa0ggmc
- * @date 2026/07/28
+ * @date 2026/10/26
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -455,14 +455,15 @@ namespace alib5::ecs{
                 e = Entity::null();
                 return;
             }
-            if(!em.entities.available_bits.get(et.id - 1)){
+            // available_bits 约定：1 = 空闲槽位，0 = 占用（见 LinearStorage::remove 置位、
+            // next_free_with_index 复位、for_each 只遍历 0 位）。因此占用中的槽位才可能是
+            // 有效实体；空闲槽位一律判无效，再比对版本号排除过期句柄。
+            if(em.entities.available_bits.get(et.id - 1)){
                 e = Entity::null();
-            }else{
-                Entity & latest = em.entities[et.id - 1];
-                if(latest.version != et.version){
-                    e = Entity::null();
-                }else e = latest;
+                return;
             }
+            Entity & latest = em.entities[et.id - 1];
+            e = latest.version == et.version ? latest : Entity::null();
         }
 
         /// @brief 删除实体 / destroy the wrapped entity
