@@ -176,12 +176,26 @@ TEST(CoreRefTest, MultiRefBasicAndNavigation) {
     EXPECT_EQ(*cmr, 600);
     EXPECT_EQ(cmr.get_index(), 2u);
 
-    // 旧导航语义保留：operator() 往上一层 / 替换索引，operator[] 往下一层
-    auto up = mr.operator()();
+    // alib6 语义：operator[] / operator() 透明穿透到被引用元素，不再做层级导航
+    auto shallow = alib5::refs(matrix, 1); // 引用 matrix[1] 这一层（vector<int>）
+    EXPECT_EQ(shallow[0], 4);              // 等价 (*shallow)[0]
+    EXPECT_EQ(shallow[2], 600);            // 上面 *mr = 600 已改过该元素
+    EXPECT_EQ((*shallow).at(1), 5);        // 仅 [] 与 () 穿透；具名成员需先解引用
+
+    // 可调用元素同样穿透
+    std::vector<std::function<int(int)>> callables = {
+        [](int x) { return x + 1; },
+        [](int x) { return x * 2; }
+    };
+    auto callable = alib5::refs(callables, 1);
+    EXPECT_EQ(callable(21), 42);
+
+    // 层级导航改用显式 API（parent / with_index / child）
+    auto up = mr.parent();
     EXPECT_EQ(up->size(), 3u);
-    auto same = mr.operator()(0);
+    auto same = mr.with_index(0);
     EXPECT_EQ(*same, 4);
-    auto down = up[1];
+    auto down = up.child(1);
     EXPECT_EQ(*down, 5);
 }
 

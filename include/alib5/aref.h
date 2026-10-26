@@ -19,8 +19,9 @@
  *    与 alib6 行为一致。
  *  - 导航 API 采用 alib6 命名（next_element / prev_element / advance / offset_element /
  *    parent / child / with_index / set_index / get_indices）；旧命名
- *    （next_ref / prev_ref / advance_ref / offset_ref）与 MultiRefWrapper 上
- *    `operator()` / `operator[]` 的旧导航语义全部保留（AGE 等既有消费者）。
+ *    （next_ref / prev_ref / advance_ref / offset_ref）作为等价转发保留。
+ *  - `operator()` / `operator[]` 与 alib6 一致：透明穿透到被引用元素，
+ *    不再承担「层级导航」职责（层级请用 parent() / child() / with_index()）。
  *
  * @start-date 2025/11/08
  *
@@ -518,24 +519,37 @@ namespace alib5{
             return indices;
         }
 
-        //// 旧导航语义保留 ////
-        /// @brief 返回浅一层引用（旧语义，等价 parent()） / legacy: one level up
-        inline auto operator()(){
-            static_assert(N != 1,"You have reached to the root of the container!");
-            return parent();
+        // ==================== 下标 [] 与调用 () 透明穿透（alib6 语义） ====================
+        /// @brief 穿透到被引用元素的 operator[] / transparent pass-through to the element
+        template<class... Args>
+        inline decltype(auto) operator[](Args&&... args)
+            requires requires { get()[std::forward<Args>(args)...]; }
+        {
+            return get()[std::forward<Args>(args)...];
         }
 
-        /// @brief 返回替换最内层索引的新引用（旧语义，等价 with_index()） / legacy: with_index
-        inline auto operator()(size_t index){
-            return with_index(index);
+        /// @brief const 版本 / const overload
+        template<class... Args>
+        inline decltype(auto) operator[](Args&&... args) const
+            requires requires { get()[std::forward<Args>(args)...]; }
+        {
+            return get()[std::forward<Args>(args)...];
         }
 
-        /// @brief 返回深一层引用（旧语义，等价 child()） / legacy: one level down
-        /// @note 与 alib6 的 `operator[]` 穿透语义冲突：alib5 保留旧导航语义，
-        /// 需要 alib6 穿透行为的调用方请改用显式 `child()` 或先 `get()` 再下标。
-        inline auto operator[](size_t index){
-            static_assert(IndexableContainer<value_type>,"Too many indices! Your ref is too deep for the container!");
-            return child(index);
+        /// @brief 穿透到被引用元素的 operator() / transparent pass-through call
+        template<class... Args>
+        inline decltype(auto) operator()(Args&&... args)
+            requires requires { get()(std::forward<Args>(args)...); }
+        {
+            return get()(std::forward<Args>(args)...);
+        }
+
+        /// @brief const 版本 / const overload
+        template<class... Args>
+        inline decltype(auto) operator()(Args&&... args) const
+            requires requires { get()(std::forward<Args>(args)...); }
+        {
+            return get()(std::forward<Args>(args)...);
         }
 
         /// @brief Assign to the innermost element.
