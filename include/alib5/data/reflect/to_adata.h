@@ -85,6 +85,14 @@ namespace alib5::detail {
                     *debug_logger << "Value : " << base << "\n" << fls;
                 }
             }
+        } else if constexpr(detail::is_map_like_v<T>) {
+            // 关联容器写成对象。必须先于数组分支：字符串键的 map 也能通过
+            // target_is_array 的 size()/[0] 探测（0 会退化成空键），
+            // 误判为数组会写出错误数据。
+            root.set<dobject_t>();
+            for(auto && [key, value] : base) {
+                root[std::string_view(key)] = std::move(_to_adata<cfg>(value, debug_logger, res));
+            }
         } else if constexpr(detail::target_is_array< ^^base >()) {
             root.set<darray_t>();
             size_t size = std::forward<InT>(base).size();
@@ -205,7 +213,8 @@ namespace alib5::detail {
                             auto&& forwarded_member = std::forward<InT>(base).[: item :];
                             bool cond = true;
 
-                            if constexpr(detail::target_is_array< ^^forwarded_member >() && need_omit) {
+                            if constexpr(detail::target_is_array< ^^forwarded_member >()
+                                && !detail::is_map_like_v<std::decay_t<decltype(forwarded_member)>> && need_omit) {
                                 if(!forwarded_member.size()) cond = false;
                             }
 

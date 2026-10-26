@@ -85,6 +85,27 @@ namespace alib5::detail {
                     *debug_logger << "Value : " << fill_data << "\n" << fls;
                 }
             }
+        } else if constexpr(detail::is_map_like_v<InT>) {
+            // 关联容器：键是对象成员名，值是 mapped_type。
+            // schema 侧只约束为 OBJECT，因此这里必须按真实类型逐个反序列化。
+            panic_if(
+                !root.is_object(),
+                "Node is not an object!"
+            );
+            fill_data.clear();
+            using key_t = typename InT::key_type;
+            for(auto proxy : root.object()) {
+                typename InT::mapped_type value{};
+                _from_adata<cfg>(value, proxy.second(), debug_logger);
+                if constexpr(requires { key_t(std::string_view(proxy.first()), fill_data.get_allocator()); }) {
+                    fill_data.emplace(
+                        key_t(std::string_view(proxy.first()), fill_data.get_allocator()),
+                        std::move(value)
+                    );
+                } else {
+                    fill_data.emplace(key_t(std::string_view(proxy.first())), std::move(value));
+                }
+            }
         } else if constexpr(
             requires {
                 typename InT::value_type;

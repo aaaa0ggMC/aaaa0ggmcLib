@@ -68,6 +68,14 @@ namespace alib5::detail {
             root[0] = "TYPE DOUBLE";
         } else if constexpr(IsStringLike<std::decay_t<T>> || IsStringLike<T>) {
             root[0] = "TYPE STRING";
+        } else if constexpr(detail::is_map_like_v<decayed_T>) {
+            // 关联容器：JSON 中是「任意键 -> 值」的对象。与 alib6 一致，schema 只约束为
+            // OBJECT（键集合由数据决定），具体值的类型在 from_adata 侧按真实类型反序列化。
+            // 对象型节点没有 node[0] 规则串，必须关掉 add_constaint，
+            // 否则后续 append_restraints 会用整数下标访问 root[0] 而 panic。
+            add_constaint = false;
+            obj_restraint = true;
+            root[magic_key_for_schema_restr] = "TYPE OBJECT";
         } else if constexpr(detail::is_std_array_v<decayed_T>) {
             // 定长数组：TUPLE schema（严格 min=max=N），validate 阶段即可将长度不符判为失败。
             root[0] = "TUPLE";

@@ -20,6 +20,9 @@
 #include <array>
 #include <type_traits>
 #include <cstddef>
+#include <concepts>
+#include <iterator>
+#include <string_view>
 
 namespace alib5 {
     namespace detail {
@@ -28,6 +31,20 @@ namespace alib5 {
         template<class T> struct is_std_array : std::false_type {};
         template<class T, std::size_t N> struct is_std_array<std::array<T, N>> : std::true_type {};
         template<class T> inline constexpr bool is_std_array_v = is_std_array<std::decay_t<T>>::value;
+
+        /// @brief Detect string-keyed associative containers (std::map / std::unordered_map …).
+        /// @note 与 alib6 的 IsMapLike 对齐：有 key_type/mapped_type，键可转 string_view。
+        ///       JSON 中表现为「键字符串 -> 值」的对象，而不是数组。
+        template<class T>
+        concept IsMapLike = requires(T t) {
+            typename T::key_type;
+            typename T::mapped_type;
+            { t.begin() } -> std::input_or_output_iterator;
+            { t.end() } -> std::input_or_output_iterator;
+            requires std::convertible_to<const typename T::key_type &, std::string_view>;
+        };
+
+        template<class T> inline constexpr bool is_map_like_v = IsMapLike<std::decay_t<T>>;
 
         /**
          * @brief Configuration for converting from AData.
