@@ -3,7 +3,7 @@
  * @brief Configuration structures for the logging system. / 各种配置文件
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
  * @version 0.1
- * @date 2026/06/18
+ * @date 2026/10/26
  *
  * @copyright Copyright(c)2025 aaaa0ggmc
  *
@@ -43,11 +43,24 @@ namespace alib5{
          */
         inline void set(uint64_t p){pos = p + 1;}
         /**
+         * @brief alib6 形状别名：与 set() 等价（alib6 `LogCustomTag::set_pos`）。
+         * @par Original Comment (alib6):
+         * 设置基于 0 的字符位置
+         */
+        inline void set_pos(uint64_t p){pos = p + 1;}
+        /**
          * @brief Retrieves the 0-based insertion offset; returns npos-like value on error.
          * @par Original Comment:
          * 获取位置，错误的时候返回npos也不错
          */
         inline uint64_t get(){return pos - 1;}
+        /**
+         * @brief alib6 形状别名：与 get() 等价，但为 const 且在 pos 无效时返回 0
+         * （alib6 `LogCustomTag::get_pos`）。
+         * @par Original Comment (alib6):
+         * 获取基于 0 的字符位置
+         */
+        [[nodiscard]] inline uint64_t get_pos() const {return pos > 0 ? pos - 1 : 0;}
         /**
          * @brief Checks whether this tag carries a valid position.
          * @par Original Comment:

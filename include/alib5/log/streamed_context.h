@@ -3,7 +3,7 @@
  * @brief StreamedContext template providing << chaining for log output with compile-time injection of write_to_log. / 流式输出处控制，主持write_to_log(类函数&全局函数)编译期注入
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
  * @version 0.1
- * @date 2026/10/23
+ * @date 2026/10/26
  *
  * @copyright Copyright(c)2025 aaaa0ggmc
  *
@@ -203,14 +203,16 @@ namespace alib5{
         }
 
         /// @brief Formats a GoUniversal value via the current format string (or "{}"). 格式化基础类型
-        /// @note CanForward 优先（与 alib6 一致）：同时满足两者时走 write_to_log，避免重载歧义
-        template<GoUniversal T> requires(!CanForward<T>)
+        /// @note CanForward / CanSelfForward 优先（与 alib6 一致）：同时满足时走对应重载，避免歧义
+        template<GoUniversal T> requires(!CanForward<T> && !CanSelfForward<T,StreamedContext>)
         StreamedContext&& operator<<(T && t) && {
             return std::move(*this).template write<T>(std::forward<T>(t));
         }
 
         /// @brief Forwards a CanForward value by invoking its write_to_log (member or free); the free function enables non-intrusive override. 格式化可转发类型
-        template<CanForward T>
+        /// @note CanSelfForward 优先（与 alib6 一致）：接管 Context 的对象（如 table）走 self_forward，
+        ///       否则同时满足两个概念的类型的两个重载会产生歧义。
+        template<CanForward T> requires(!CanSelfForward<T,StreamedContext>)
         StreamedContext&& operator<<(T && t) && {
             if(!context_valid)return std::move(*this);
             // 是的，孩子们，你可以通过这个实现非侵入式的覆写了
