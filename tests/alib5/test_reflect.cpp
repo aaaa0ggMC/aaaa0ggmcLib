@@ -102,7 +102,26 @@ namespace {
         int mode{1};
     };
 
+    enum class LookupMode { Fast, Slow };
+
+    struct LookupCfg {
+        LookupMode mode { LookupMode::Fast };
+    };
+
 } // namespace
+
+// ---- 枚举名大小写不敏感 ---------------------------------------------------------------
+
+TEST(ReflectTest, EnumNameLookupIgnoresCase) {
+    using namespace alib5;
+    for(const char* text : { R"({"mode":"Slow"})", R"({"mode":"slow"})", R"({"mode":"SLOW"})" }) {
+        AData d;
+        ASSERT_TRUE(data::JSON{}.parse(text, d));
+        LookupCfg cfg;
+        from_adata(cfg, d);
+        EXPECT_EQ(cfg.mode, LookupMode::Slow) << text;
+    }
+}
 
 // ---- 重命名与别名 ---------------------------------------------------------------------
 

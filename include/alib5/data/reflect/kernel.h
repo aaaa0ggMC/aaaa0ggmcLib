@@ -23,6 +23,7 @@
 #include <concepts>
 #include <iterator>
 #include <string_view>
+#include <string>
 
 namespace alib5 {
     namespace detail {
@@ -278,6 +279,49 @@ namespace alib5 {
                     ))
                 ) {
                     data.emplace(std::meta::identifier_of(item), [: item :]);
+                }
+                return true;
+            }();
+            return data;
+        }
+
+        /// @brief ASCII 小写副本；枚举名大小写不敏感查找使用（不受 locale 影响）。
+        [[nodiscard]] inline std::string to_ascii_lower(std::string_view value) {
+            std::string result(value);
+            for(auto& ch : result) {
+                if(ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+            }
+            return result;
+        }
+
+        /**
+         * @brief Gets a static unordered map of lowercased enum names for case-insensitive lookup.
+         *
+         * 枚举的规范名仍由 get_enum_mapper() 提供（大小写敏感，用于序列化/建 schema）；
+         * 反序列化时若精确匹配失败，再查本表。两个枚举名仅大小写不同时，前者按插入顺序胜出。
+         */
+        template<class T>
+        requires std::is_enum_v<T>
+        const std::unordered_map<
+            std::string,
+            T,
+            TransparentStringHash,
+            TransparentStringEqual
+        >& get_enum_mapper_lower() {
+            static std::unordered_map<
+                std::string,
+                T,
+                TransparentStringHash,
+                TransparentStringEqual
+            > data;
+            static bool init = [&] {
+                template for(
+                    constexpr auto item :
+                    std::define_static_array(std::meta::enumerators_of(
+                        ^^T
+                    ))
+                ) {
+                    data.emplace(to_ascii_lower(std::meta::identifier_of(item)), [: item :]);
                 }
                 return true;
             }();

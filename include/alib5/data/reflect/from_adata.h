@@ -64,12 +64,20 @@ namespace alib5::detail {
            panic_if(!root.is_value(), "Enum deserialization requires a value node");
            auto & mapper = get_enum_mapper<std::decay_t<InT>>();
 
-           if(auto it = mapper.find(root.template to<std::string_view>()); it != mapper.end()) {
+           const std::string_view enum_name = root.template to<std::string_view>();
+           if(auto it = mapper.find(enum_name); it != mapper.end()) {
                 fill_data = it->second;
            } else {
+                // 忽略大小写回退："SSBO" / "Ssbo" / "ssbo" 都能命中枚举名
+                auto & lower_mapper = get_enum_mapper_lower<std::decay_t<InT>>();
+                auto lower = lower_mapper.find(to_ascii_lower(enum_name));
+                if(lower != lower_mapper.end()) {
+                    fill_data = lower->second;
+                } else {
 #ifdef ALIB5_ENABLE_STRICT_REFLECTION
-                panicf("Unknown enum value '{}' for type {}", root.template to<std::string_view>(), std::meta::display_string_of(^^InT));
+                    panicf("Unknown enum value '{}' for type {}", enum_name, std::meta::display_string_of(^^InT));
 #endif
+                }
            }
         } else if constexpr(detail::is_optional_v<InT>) {
             // alib6 parity: NULL 节点 -> 置空；否则递归填充内部值。
