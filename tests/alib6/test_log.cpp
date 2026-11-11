@@ -179,6 +179,45 @@ TEST(LogTest, AsyncConsumerLogging) {
     EXPECT_TRUE(target->records[msg_count - 1].find("Async Message #99") != std::string::npos);
 }
 
+// ==================== 5.1 分发期间并发摘链/禁用不撕裂 ====================
+TEST(LogTest, ConcurrentRemoveModWhileLogging) {
+    LoggerConfig cfg;
+    cfg.consumer_count = 2;
+    cfg.fetch_message_count_max = 32;
+
+    Logger logger(cfg);
+    auto keeper = logger.append_mod<TestStringTarget>("keeper");
+    auto victim = logger.append_mod<TestStringTarget>("victim");
+
+    LogFactory fac(logger, "RaceTest");
+
+    constexpr int msg_count = 2000;
+    std::atomic<bool> stop{false};
+
+    // 控制线程：反复禁用/摘链/重挂 victim。消费者手上的 shared_ptr 快照必须保活，
+    // 注册表本身也必须被 mod_lock 保护，否则这里会和分发线程撕裂。
+    std::thread churn([&] {
+        while (!stop.load(std::memory_order::relaxed)) {
+            victim->toggle(false);
+            logger.remove_mod("victim");
+            victim = logger.append_mod<TestStringTarget>("victim");
+            std::this_thread::yield();
+        }
+    });
+
+    for (int i = 0; i < msg_count; ++i) {
+        fac.log(LogLevel::Info, "Race Message #{}", i);
+    }
+
+    stop.store(true, std::memory_order::relaxed);
+    churn.join();
+
+    logger.flush();
+
+    // keeper 全程注册且从未被禁用：一条都不能少（既不丢，也不因并发摘链而中断分发）
+    EXPECT_EQ(keeper->records.size(), static_cast<usize>(msg_count));
+}
+
 // ==================== 6. 开箱即用预制件 aout 与 Tag 合并测试 ====================
 TEST(LogTest, PrefabAout) {
     // 验证 aout 流式操作符与 flush 不发生崩溃

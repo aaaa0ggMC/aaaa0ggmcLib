@@ -23,14 +23,21 @@ export namespace alib6::log {
      * @brief 日志输出目标抽象接口 (负责向控制台、文件、网络、内存缓冲等目标进行持久化写入)
      */
     struct LogTarget {
-        bool enabled{true};
+        /// 控制线程写、消费者线程读，必须原子化（原先裸 bool 是 data race）
+        std::atomic<bool> enabled{true};
 
         LogTarget& toggle(bool val) noexcept {
-            enabled = val;
+            enabled.store(val, std::memory_order::relaxed);
             return *this;
         }
 
         LogTarget() = default;
+        LogTarget(const LogTarget& o) noexcept
+            : enabled(o.enabled.load(std::memory_order::relaxed)) {}
+        LogTarget& operator=(const LogTarget& o) noexcept {
+            enabled.store(o.enabled.load(std::memory_order::relaxed), std::memory_order::relaxed);
+            return *this;
+        }
 
         /**
          * @brief 写入单条日志消息
@@ -57,14 +64,21 @@ export namespace alib6::log {
      * @brief 日志过滤器抽象接口 (支持对日志消息的放行判定或元数据修改)
      */
     struct LogFilter {
-        bool enabled{true};
+        /// 同 LogTarget::enabled，跨线程读写必须原子化
+        std::atomic<bool> enabled{true};
 
         LogFilter& toggle(bool val) noexcept {
-            enabled = val;
+            enabled.store(val, std::memory_order::relaxed);
             return *this;
         }
 
         LogFilter() = default;
+        LogFilter(const LogFilter& o) noexcept
+            : enabled(o.enabled.load(std::memory_order::relaxed)) {}
+        LogFilter& operator=(const LogFilter& o) noexcept {
+            enabled.store(o.enabled.load(std::memory_order::relaxed), std::memory_order::relaxed);
+            return *this;
+        }
 
         /**
          * @brief 消费端过滤逻辑 (返回 true 放行，false 拦截丢弃)

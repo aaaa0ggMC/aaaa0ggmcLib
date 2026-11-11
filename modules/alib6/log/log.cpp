@@ -447,7 +447,13 @@ namespace alib6::log {
             }
 
             write_messages(std::span(target_batch), false);
-            active_consumers.fetch_sub(1, std::memory_order::relaxed);
+            {
+                // active_consumers 是原子的，但"减到 0"与"flush() 检查谓词后进入
+                // 等待"之间没有锁做序，会丢唤醒让 flush 永久卡住。用 msg_lock 做序，
+                // 唤醒放到锁外。
+                std::lock_guard<std::mutex> lock(msg_lock);
+                active_consumers.fetch_sub(1, std::memory_order::relaxed);
+            }
             cv_flush.notify_all();
         }
     }
@@ -472,8 +478,13 @@ namespace alib6::log {
     }
 
     void Logger::flush_targets() {
-        std::lock_guard<std::mutex> lock(mod_lock);
-        for (auto& target : targets) {
+        // 与 write_messages 同样的快照语义：拷贝在锁内，flush 在锁外。
+        std::vector<std::shared_ptr<LogTarget>> local_targets;
+        {
+            std::lock_guard<std::mutex> lock(mod_lock);
+            local_targets.assign(targets.begin(), targets.end());
+        }
+        for (auto& target : local_targets) {
             if (target && target->enabled) {
                 target->flush();
             }
@@ -499,10 +510,23 @@ namespace alib6::log {
     }
 
     void Logger::write_messages(std::span<LogMsg> msgs, bool autoflush) {
-        if (!filters.empty()) {
+        // 沿用 alib5 的分发语义：每个 target 拷一份 shared_ptr，写的过程中
+        // remove_mod 只是从注册表摘链，对象由这份引用保活。
+        // 与 alib5 唯一的差别是拷贝在 mod_lock 内完成 —— 注册表本身也是共享可变
+        // 状态，无锁读 size()/槽位会与 erase 的移位和析构撞车（shared_ptr 只保对象，
+        // 不保容器槽位）。锁外再遍历，慢速 IO 不会阻塞 add/remove_mod。
+        std::vector<std::shared_ptr<LogTarget>> local_targets;
+        std::vector<std::shared_ptr<LogFilter>> local_filters;
+        {
+            std::lock_guard<std::mutex> lock(mod_lock);
+            local_targets.assign(targets.begin(), targets.end());
+            local_filters.assign(filters.begin(), filters.end());
+        }
+
+        if (!local_filters.empty()) {
             for (auto& msg : msgs) {
                 if (!msg.m_nice_one) continue;
-                for (auto& filter : filters) {
+                for (auto& filter : local_filters) {
                     if (!filter || !filter->enabled) continue;
                     msg.m_nice_one = filter->filter(msg);
                     if (!msg.m_nice_one) break;
@@ -515,7 +539,7 @@ namespace alib6::log {
             if (!msg.m_nice_one) continue;
             msg.build_on_consumer();
 
-            for (auto& target : targets) {
+            for (auto& target : local_targets) {
                 if (target && target->enabled) {
                     target->write(msg);
                 }
@@ -534,7 +558,14 @@ namespace alib6::log {
         const LogMsgConfig& cfg,
         pmr::vector<LogCustomTag>* tags
     ) {
-        for (auto& filter : filters) {
+        // 生产端 pre_filter 也要快照：filters 是共享可变注册表，无锁遍历同样会撞 erase。
+        std::vector<std::shared_ptr<LogFilter>> local_filters;
+        {
+            std::lock_guard<std::mutex> lock(mod_lock);
+            local_filters.assign(filters.begin(), filters.end());
+        }
+
+        for (auto& filter : local_filters) {
             if (filter && filter->enabled) {
                 if (!filter->pre_filter(level, body, cfg)) return false;
             }
@@ -549,8 +580,12 @@ namespace alib6::log {
                 cur_size = message_size.fetch_add(1, std::memory_order::relaxed) + 1;
 
                 if (cur_size > config.maximum_message_count) [[unlikely]] {
-                    usize drop_count = config.maximum_message_count / 2;
-                    messages.erase(messages.begin(), messages.begin() + drop_count);
+                    // 丢最早的一半；钳到 [1, size]，否则 maximum_message_count 配得
+                    // 很小（<2）时 drop_count == 0，erase 空区间 = 队列无限增长。
+                    const usize drop_count = std::clamp<usize>(
+                        config.maximum_message_count / 2, 1, messages.size()
+                    );
+                    messages.erase(messages.begin(), messages.begin() + static_cast<std::ptrdiff_t>(drop_count));
                     message_size.store(messages.size(), std::memory_order::relaxed);
                     cur_size = messages.size();
                 }
@@ -559,10 +594,18 @@ namespace alib6::log {
 
             if (config.enable_back_pressure && cur_size >= back_pressure_threshold) {
                 static thread_local std::vector<LogMsg> digest_batch;
-                usize count = fetch_messages(digest_batch);
+                const usize count = fetch_messages(digest_batch);
                 if (count > 0) {
+                    // 帮助写也必须记入"在途写者"：否则 flush() 可能在生产者仍在
+                    // 往 target 写的时候以为没有在途工作而提前返回。
+                    active_consumers.fetch_add(1, std::memory_order::relaxed);
                     write_messages(std::span(digest_batch).subspan(0, count), false);
                     digest_batch.clear();
+                    {
+                        std::lock_guard<std::mutex> lock(msg_lock);
+                        active_consumers.fetch_sub(1, std::memory_order::relaxed);
+                    }
+                    cv_flush.notify_all();
                 }
             }
         } else {
