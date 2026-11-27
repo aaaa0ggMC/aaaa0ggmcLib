@@ -93,35 +93,35 @@ export namespace alib6 {
             TransparentStringEqual
         > alias_to_toggle_idx;
 
-        struct CommandInput;
+        struct Input;
 
-        struct CommandOutput {
+        struct Output {
             int code{0};
             bool valid{true};
             bool should_terminate{false};
 
-            CommandOutput() = default;
-            CommandOutput(bool v) : valid(v) {}
-            CommandOutput(int v) : code(v), valid(true) {}
+            Output() = default;
+            Output(bool v) : valid(v) {}
+            Output(int v) : code(v), valid(true) {}
 
             [[nodiscard]] explicit operator bool() const noexcept { return valid; }
 
-            static CommandOutput terminate(int code = 0) noexcept {
-                CommandOutput co(code);
+            static Output terminate(int code = 0) noexcept {
+                Output co(code);
                 co.should_terminate = true;
                 return co;
             }
 
-            static CommandOutput with_code(int code) noexcept {
-                return CommandOutput(code);
+            static Output with_code(int code) noexcept {
+                return Output(code);
             }
 
-            static CommandOutput no_output() noexcept {
-                return CommandOutput(false);
+            static Output no_output() noexcept {
+                return Output(false);
             }
         };
 
-        struct CommandInput {
+        struct Input {
             bool is_main{false};
             usize depth{0};
             const pmr::vector<pmr::unordered_set<std::string_view>>& found_toggles;
@@ -161,8 +161,16 @@ export namespace alib6 {
             }
         };
 
-        pmr::unordered_map<i64, std::function<CommandOutput(const CommandInput&)>> dispatchers;
-        std::function<CommandOutput(const CommandInput&)> default_dispatcher;
+        /// @name 兼容性别名 (alib5 时代的命名)
+        /// 保留 `Command::CommandInput` / `Command::CommandOutput` 这两个旧名字，
+        /// 老代码无需改动即可继续编译；新代码请直接使用 `Input` / `Output`。
+        ///@{
+        using CommandInput = Input;
+        using CommandOutput = Output;
+        ///@}
+
+        pmr::unordered_map<i64, std::function<Output(const Input&)>> dispatchers;
+        std::function<Output(const Input&)> default_dispatcher;
 
     private:
         usize dispatch_max_id{0};
@@ -174,9 +182,9 @@ export namespace alib6 {
             pmr::unordered_map<std::string_view, pvalue_t>& found_o
         );
 
-        pmr::vector<CommandOutput> dispatch_pipeline(bool remove_head);
+        pmr::vector<Output> dispatch_pipeline(bool remove_head);
 
-        rdispatcher_t register_handler_internal(std::function<CommandOutput(const CommandInput&)> fn) {
+        rdispatcher_t register_handler_internal(std::function<Output(const Input&)> fn) {
             i64 id = static_cast<i64>(++dispatch_max_id);
             dispatchers[id] = std::move(fn);
             return rdispatcher_t(id);
@@ -196,16 +204,16 @@ export namespace alib6 {
             for (const auto& tog : togs) register_toggle(tog);
         }
 
-        template<detail::IsRouteHandler<CommandOutput, CommandInput> Fn>
+        template<detail::IsRouteHandler<Output, Input> Fn>
         rdispatcher_t register_handler(Fn&& f) {
-            return register_handler_internal([func = std::forward<Fn>(f)](const CommandInput& in) mutable -> CommandOutput {
+            return register_handler_internal([func = std::forward<Fn>(f)](const Input& in) mutable -> Output {
                 return func(in);
             });
         }
 
-        template<detail::IsRouteHandler<CommandOutput, CommandInput> Fn>
+        template<detail::IsRouteHandler<Output, Input> Fn>
         void register_default_handler(Fn&& f) {
-            default_dispatcher = [func = std::forward<Fn>(f)](const CommandInput& in) mutable -> CommandOutput {
+            default_dispatcher = [func = std::forward<Fn>(f)](const Input& in) mutable -> Output {
                 return func(in);
             };
         }
@@ -218,17 +226,17 @@ export namespace alib6 {
             return router.add_route(path, disp);
         }
 
-        template<detail::IsRouteHandler<CommandOutput, CommandInput> Fn>
+        template<detail::IsRouteHandler<Output, Input> Fn>
         bool add_route(std::string_view path, Fn&& fn) {
             return router.add_route(path, register_handler(std::forward<Fn>(fn)));
         }
 
-        pmr::vector<CommandOutput> from_str(std::string_view commands) {
+        pmr::vector<Output> from_str(std::string_view commands) {
             parser.parse(commands);
             return dispatch_pipeline(false);
         }
 
-        pmr::vector<CommandOutput> from_args(int argc, const char** argv) {
+        pmr::vector<Output> from_args(int argc, const char** argv) {
             parser.from_args(argc, argv);
             return dispatch_pipeline(true);
         }
@@ -264,8 +272,8 @@ export namespace alib6 {
         [[nodiscard]] pmr::string generate_help_string(memory_resource* mem = get_default_resource()) const;
     };
 
-    using command_in_t = const Command::CommandInput&;
-    using command_out_t = Command::CommandOutput;
+    using command_in_t = const Command::Input&;
+    using command_out_t = Command::Output;
 
     template<bool has_color>
     inline std::ostream& operator<<(std::ostream& os, const Command::HelpMessage<has_color>& msg) {

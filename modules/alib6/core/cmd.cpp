@@ -57,7 +57,7 @@ namespace {
         if (!tog.long_name.empty()) alias_to_toggle_idx.emplace(pmr::string(tog.long_name, mem), idx);
     }
 
-    bool Command::CommandInput::has(std::string_view name) const noexcept {
+    bool Command::Input::has(std::string_view name) const noexcept {
         auto it = cmd.alias_to_toggle_idx.find(name);
         if (it != cmd.alias_to_toggle_idx.end()) {
             const auto& tog = cmd.registered_toggles[it->second];
@@ -77,7 +77,7 @@ namespace {
         return false;
     }
 
-    pvalue_t Command::CommandInput::get(std::string_view name) const noexcept {
+    pvalue_t Command::Input::get(std::string_view name) const noexcept {
         auto it = cmd.alias_to_opt_idx.find(name);
         if (it != cmd.alias_to_opt_idx.end()) {
             const auto& opt = cmd.registered_options[it->second];
@@ -169,11 +169,11 @@ namespace {
         return cursor->invalid();
     }
 
-    pmr::vector<Command::CommandOutput> Command::dispatch_pipeline(bool remove_head) {
+    pmr::vector<Command::Output> Command::dispatch_pipeline(bool remove_head) {
         auto mem = parser.resource;
         pmr::vector<pmr::unordered_set<std::string_view>> find_toggles(mem);
         pmr::vector<pmr::unordered_map<std::string_view, pvalue_t>> find_options(mem);
-        pmr::vector<CommandOutput> outputs(mem);
+        pmr::vector<Output> outputs(mem);
 
         opt_terminated = false;
 
@@ -301,7 +301,7 @@ namespace {
         }
 
         for (usize i = 0; i < result.dispatches.size(); ++i) {
-            std::function<CommandOutput(const CommandInput&)>* func = nullptr;
+            std::function<Output(const Input&)>* func = nullptr;
             i64 disp_id = result.dispatches[i].id;
 
             if (disp_id != 0) {
@@ -312,7 +312,7 @@ namespace {
             }
 
             if (func) {
-                CommandInput in{
+                Input in{
                     (i + 1 == result.dispatches.size()),
                     i,
                     find_toggles,
@@ -322,7 +322,7 @@ namespace {
                     result.routes,
                     *this
                 };
-                CommandOutput co = (*func)(in);
+                Output co = (*func)(in);
                 if (co) {
                     outputs.emplace_back(co);
                 }
@@ -331,7 +331,7 @@ namespace {
         }
 
         if (outputs.empty()) {
-            outputs.emplace_back(CommandOutput::no_output());
+            outputs.emplace_back(Output::no_output());
         }
         return outputs;
     }

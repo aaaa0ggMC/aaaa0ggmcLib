@@ -155,14 +155,19 @@ auto main() -> int {
             .description = "Debug mode"
         });
 
-        cmd.add_route("service/{name}/start", [](const alib6::Command::CommandInput& in) {
+        cmd.add_route("service/{name}/start", [](alib6::command_in_t in) {
             std::println("[Command::Handler] Starting service: '{}' on port: {}, debug: {}, worker: '{}'",
                 in.key("name").view(),
                 in.get<int>("port", 0),
                 in.has("debug"),
                 in.arg(0).value_or("default_worker")
             );
-            return alib6::Command::CommandOutput::with_code(0);
+            return alib6::Command::Output::with_code(0);
+        });
+
+        // short-form check: deduced return type + command_out_t alias
+        cmd.add_route("/probe", [](alib6::command_in_t) -> alib6::command_out_t {
+            return alib6::Command::Output::terminate(0);
         });
 
         cmd.from_str("service auth_cluster start -p 9090 -d worker_pool_0");

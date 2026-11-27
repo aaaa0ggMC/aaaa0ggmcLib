@@ -29,11 +29,11 @@ TEST(CmdTest, OptionAliasAndTypeSafety) {
     bool captured_verbose = false;
     std::string captured_name;
 
-    cmd.add_route("server/start", [&](const alib6::Command::CommandInput& in) {
+    cmd.add_route("server/start", [&](const alib6::Command::Input& in) {
         captured_port = in.get<int>("port", 0);
         captured_verbose = in.has("verbose");
         captured_name = in.arg(0).value_or("default_name");
-        return alib6::Command::CommandOutput::with_code(0);
+        return alib6::Command::Output::with_code(0);
     });
 
     // 1. 测试短选项与位置参数
@@ -63,10 +63,10 @@ TEST(CmdTest, DynamicRouteKeys) {
     std::string captured_user_id;
     std::string captured_action;
 
-    cmd.add_route("user/{id}/{action}", [&](const alib6::Command::CommandInput& in) {
+    cmd.add_route("user/{id}/{action}", [&](const alib6::Command::Input& in) {
         captured_user_id = in.key("id").view();
         captured_action = in.key("action").view();
-        return alib6::Command::CommandOutput::with_code(0);
+        return alib6::Command::Output::with_code(0);
     });
 
     auto out = cmd.from_str("user 12345 reset_password");
@@ -92,14 +92,14 @@ TEST(CmdTest, CommandHelpGeneration) {
         .description = "Enable verbose logs"
     });
 
-    cmd.add_route("service/start", [](const alib6::Command::CommandInput&) {
-        return alib6::Command::CommandOutput::with_code(0);
+    cmd.add_route("service/start", [](const alib6::Command::Input&) {
+        return alib6::Command::Output::with_code(0);
     });
-    cmd.add_route("service/stop", [](const alib6::Command::CommandInput&) {
-        return alib6::Command::CommandOutput::with_code(0);
+    cmd.add_route("service/stop", [](const alib6::Command::Input&) {
+        return alib6::Command::Output::with_code(0);
     });
-    cmd.add_route("service/{id}/status", [](const alib6::Command::CommandInput&) {
-        return alib6::Command::CommandOutput::with_code(0);
+    cmd.add_route("service/{id}/status", [](const alib6::Command::Input&) {
+        return alib6::Command::Output::with_code(0);
     });
 
     auto plain_help = cmd.help().str();
@@ -153,12 +153,12 @@ TEST(CmdTest, PMRMemoryIsolationAndLeakCheck) {
         });
 
         bool executed = false;
-        cmd.add_route("deploy/{env}", [&](const alib6::Command::CommandInput& in) {
+        cmd.add_route("deploy/{env}", [&](const alib6::Command::Input& in) {
             executed = true;
             EXPECT_EQ(in.key("env").view(), "production");
             EXPECT_EQ(in.get("host").view(), "10.0.0.1");
             EXPECT_TRUE(in.has("force"));
-            return alib6::Command::CommandOutput::with_code(0);
+            return alib6::Command::Output::with_code(0);
         });
 
         auto out = cmd.from_str("deploy production --host=10.0.0.1 -f");
@@ -188,7 +188,7 @@ void setup_position_cmd(alib6::Command& cmd, Seen& seen) {
                           {.name = "quiet", .short_name = "-q", .long_name = "--quiet"}});
     cmd.register_options({{.name = "instance", .short_name = "-i", .long_name = "--instance"},
                           {.name = "to", .long_name = "--to"}});
-    auto h = [&seen](const alib6::Command::CommandInput& in) {
+    auto h = [&seen](const alib6::Command::Input& in) {
         seen = Seen{};
         seen.called = true;
         seen.json = in.has("json");
@@ -197,7 +197,7 @@ void setup_position_cmd(alib6::Command& cmd, Seen& seen) {
         seen.to = std::string(in.get("to").view());
         seen.depth = in.depth;
         for (auto a : in.args()) seen.args.emplace_back(a);
-        return alib6::Command::CommandOutput::with_code(0);
+        return alib6::Command::Output::with_code(0);
     };
     cmd.add_route("mods/list", h);
     cmd.add_route("mods/enable", h);
@@ -285,10 +285,10 @@ TEST(CmdTest, DefaultHandlerStillSeesOnlyOptions) {
     bool called = false;
     bool json = false;
     cmd.register_toggle({.name = "json", .short_name = "-j", .long_name = "--json"});
-    cmd.register_default_handler([&](const alib6::Command::CommandInput& in) {
+    cmd.register_default_handler([&](const alib6::Command::Input& in) {
         called = true;
         json = in.has("json");
-        return alib6::Command::CommandOutput::with_code(0);
+        return alib6::Command::Output::with_code(0);
     });
     cmd.from_str("-j");
     EXPECT_TRUE(called);
@@ -301,10 +301,10 @@ TEST(CmdTest, OptionNameDoesNotSwallowSameNamedRoute) {
     std::string got_route_args;
     std::string got_instance;
     cmd.register_option({.name = "instance", .short_name = "-i", .long_name = "--instance"});
-    cmd.add_route("instance/init", [&](const alib6::Command::CommandInput& in) {
+    cmd.add_route("instance/init", [&](const alib6::Command::Input& in) {
         got_instance = std::string(in.get("instance").view());
         for (auto a : in.args()) got_route_args += std::string(a) + ",";
-        return alib6::Command::CommandOutput::with_code(0);
+        return alib6::Command::Output::with_code(0);
     });
     auto outs = cmd.from_str("instance init --instance=/x extra");
     EXPECT_TRUE(!outs.empty() && static_cast<bool>(outs.front()));
@@ -323,9 +323,9 @@ TEST(CmdTest, NameOnlyOptionStillMatchesBareToken) {
     alib6::Command cmd;
     std::string got;
     cmd.register_option({.name = "port"});
-    cmd.add_route("run", [&](const alib6::Command::CommandInput& in) {
+    cmd.add_route("run", [&](const alib6::Command::Input& in) {
         got = std::string(in.get("port").view());
-        return alib6::Command::CommandOutput::with_code(0);
+        return alib6::Command::Output::with_code(0);
     });
     cmd.from_str("run port=9000");
     EXPECT_EQ(got, "9000");
@@ -341,14 +341,14 @@ TEST(CmdTest, LongOptionIsNotAPrefixOfAnotherLongOption) {
     cmd.register_option({.name = "fomod", .long_name = "--fomod"});
     cmd.register_option({.name = "mod", .long_name = "--mod"});
     cmd.register_toggle({.name = "fomod-defaults", .long_name = "--fomod-defaults"});
-    cmd.add_route("collection/resolve", [&](const alib6::Command::CommandInput& in) {
+    cmd.add_route("collection/resolve", [&](const alib6::Command::Input& in) {
         defaults = in.has("fomod-defaults");
         auto v = in.get("fomod");
         fomod_valid = static_cast<bool>(v);
         fomod = std::string(v.view());
         args.clear();
         for (auto a : in.args()) args.emplace_back(a);
-        return alib6::Command::CommandOutput::with_code(0);
+        return alib6::Command::Output::with_code(0);
     });
 
     cmd.from_str("collection resolve SLUG --mod K --fomod-defaults");
