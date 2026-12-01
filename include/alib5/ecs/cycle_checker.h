@@ -2,7 +2,7 @@
  * @file cycle_checker.h
  * @brief Static detection of cyclic dependencies among component types. / 对循环依赖的组件进行检测
  * @author aaaa0ggmc
- * @date 2026/06/18
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -36,7 +36,7 @@ namespace alib5::ecs{
             /// @brief 递归到下一层的 Already 标志 / Already flag propagated to the next level
             constexpr static bool next_already = Already || matched;
             /// @brief 当前或后续是否出现冲突 / true if a conflict is detected at this level or any deeper level
-            constexpr static bool conflict = (Already&&matched) || CycleChecker<next_already,Ts...>::conflict;
+            constexpr static bool conflict = (Already&&matched) || CycleChecker<next_already,Compare,Ts...>::conflict;
         };
 
         /**

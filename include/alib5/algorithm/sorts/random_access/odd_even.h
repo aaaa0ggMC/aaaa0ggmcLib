@@ -1,7 +1,7 @@
 /**
- * @file odd_even.inl
+ * @file odd_even.h
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 奇偶排序
+ * @brief Odd-even transposition sort (parallelizable bubble sort variant). / 奇偶排序（可并行化的冒泡排序变体）。
  * @version 5.0
  * @date 2026-07-15
  * 
@@ -14,7 +14,16 @@
 
 namespace alib5::algo::sort{
     /**
-     * @brief [R] Odd-even sort (bubble sort variation).
+     * @brief [R] Odd-even sort (two-phase bubble sort variation). Time complexity `O(n^2)`. / 奇偶排序（分偶/奇两阶段冒泡变体），时间复杂度 `O(n^2)`。
+     *
+     * @tparam IterType Random-access iterator type. / 随机访问迭代器类型。
+     * @tparam CompareFn Comparator functor type satisfying `IsCompareFn`. / 满足 `IsCompareFn` 的比较器类型。
+     * @tparam InjectFn Swap-notification hook type satisfying `IsInjectFn`. / 满足 `IsInjectFn` 的交换注入回调类型。
+     * @param i_begin Start of the range to sort. / 待排序区间起始迭代器。
+     * @param i_end End of the range to sort. / 待排序区间结束迭代器。
+     * @param i_compare Binary strict-weak-order comparator. / 二元比较函数。
+     * @param reverse Sort in descending order if true. / 若为 true 则按逆序排序。
+     * @param i_inject Optional hook invoked with swapped indices `(i + 1, i)`. / 可选交换回调，传入 `(i + 1, i)`。
      */
     template<
         IsRandomAccessIterator IterType,

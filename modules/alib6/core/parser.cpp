@@ -1,7 +1,7 @@
 /**
  * @file parser.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 命令行词法分词器与事务游标实现
+ * @brief Implementation of Parser lexical tokenizer and transactional Analyser/Cursor / 命令行词法分词器与事务游标实现 (alib6.core)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -31,7 +31,7 @@ namespace alib6 {
     Parser::Analyser::Cursor::Cursor(Analyser& ana, std::span<std::string_view> d, usize pi, bool mt, usize beg)
         : m_analyser(ana), data(d), parent_index(pi), cursor(beg), matched(mt) {}
 
-    Parser::Analyser::Cursor Parser::Analyser::Cursor::operator||(const Cursor& c) const noexcept {
+    Parser::Analyser::Cursor Parser::Analyser::Cursor::operator||(const Cursor& c) const {
         if (c.matched && !matched) {
             return c;
         }
@@ -50,7 +50,7 @@ namespace alib6 {
         return false;
     }
 
-    Parser::Analyser Parser::Analyser::Cursor::invalid() noexcept {
+    Parser::Analyser Parser::Analyser::Cursor::invalid() {
         return Analyser(m_analyser.parser, std::span<std::string_view>{});
     }
 
@@ -62,16 +62,20 @@ namespace alib6 {
                 auto s = data[cur - 1];
                 if (s.starts_with(prefix)) {
                     usize sz = prefix.size();
+                    bool explicit_sep = false;
                     if (!opt_str.empty()) {
                         if (s.substr(prefix.size()).starts_with(opt_str)) {
                             sz += opt_str.size();
+                            explicit_sep = true;
                         } else if (cur < data.size() && data[cur].starts_with(opt_str)) {
                             s = data[cur++];
                             sz = opt_str.size();
+                            explicit_sep = true;
                         }
                     }
                     s = str::trim(s.substr(sz));
                     if (!s.empty()) return Value(s);
+                    if (explicit_sep) return Value(std::string_view(""));
                 }
             }
         }
@@ -87,16 +91,20 @@ namespace alib6 {
                 auto s = data[cursor - 1];
                 if (s.starts_with(prefix)) {
                     usize sz = prefix.size();
+                    bool explicit_sep = false;
                     if (!opt_str.empty()) {
                         if (s.substr(prefix.size()).starts_with(opt_str)) {
                             sz += opt_str.size();
+                            explicit_sep = true;
                         } else if (cursor < data.size() && data[cursor].starts_with(opt_str)) {
                             s = data[cursor++];
                             sz = opt_str.size();
+                            explicit_sep = true;
                         }
                     }
                     s = str::trim(s.substr(sz));
                     if (!s.empty()) return Value(s);
+                    if (explicit_sep) return Value(std::string_view(""));
                 }
             }
         }
@@ -151,7 +159,7 @@ namespace alib6 {
         }
     }
 
-    Parser::Analyser Parser::Analyser::Cursor::commit() noexcept {
+    Parser::Analyser Parser::Analyser::Cursor::commit() {
         if (!matched) return invalid();
         if (applied) {
             return Analyser(m_analyser.parser, *cached_data);
@@ -171,7 +179,7 @@ namespace alib6 {
         return Analyser(m_analyser.parser, *cached_data);
     }
 
-    Parser::Analyser Parser::Analyser::Cursor::sub() noexcept {
+    Parser::Analyser Parser::Analyser::Cursor::sub() {
         if (!matched) return invalid();
         if (applied) {
             return Analyser(m_analyser.parser, *cached_data);
@@ -192,9 +200,9 @@ namespace alib6 {
         };
     }
 
-    std::span<std::string_view> Parser::Analyser::peek_remains() const noexcept {
+    std::span<const std::string_view> Parser::Analyser::peek_remains() const noexcept {
         if (inputs.size() <= 1) return {};
-        return std::span<std::string_view>(const_cast<std::string_view*>(inputs.data()) + 1, inputs.size() - 1);
+        return std::span<const std::string_view>(inputs.data() + 1, inputs.size() - 1);
     }
 
     pmr::vector<std::string_view> Parser::Analyser::remains() {
@@ -295,7 +303,7 @@ namespace alib6 {
         return val;
     }
 
-    bool Parser::Analyser::extract_any_flag(std::initializer_list<const std::string_view> flags, usize beg) {
+    bool Parser::Analyser::extract_any_flag(std::initializer_list<std::string_view> flags, usize beg) {
         return extract_any_flag(std::span<const std::string_view>(flags.begin(), flags.end()), beg);
     }
 
@@ -350,13 +358,15 @@ namespace alib6 {
         return results;
     }
 
-    void Parser::from_args(int argc, const char* argv[]) noexcept {
+    void Parser::from_args(int argc, const char* argv[]) {
         head.clear();
         arg_full.clear();
         args.clear();
+        if (argc <= 0 || !argv) return;
 
         for (int i = 0; i < argc; ++i) {
-            pmr::string d(argv[i], resource);
+            const char* raw = argv[i] ? argv[i] : "";
+            pmr::string d(raw, resource);
             if (i != 0) {
                 arg_full.push_back('\"');
                 arg_full += str::escape(d, false, resource);
@@ -432,8 +442,7 @@ namespace alib6 {
             process = str::trim(process);
             if (process.empty()) break;
             auto sec = extract_sector();
-            pmr::string d(str::unescape(sec, resource), resource);
-            args.emplace_back(std::move(d));
+            args.emplace_back(str::unescape(sec, resource));
             if (!slice_args) break;
         }
 

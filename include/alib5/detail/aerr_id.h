@@ -2,7 +2,7 @@
  * @file aerr_id.h
  * @brief Error code identifiers for alib5. / alib5 的错误码定义。
  * @author aaaa0ggmc
- * @date 2026/10/23
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -41,7 +41,13 @@ namespace alib5{
     /// @brief Configuration loading/validation pipeline failed. 配置装载/校验流水线失败
     constexpr int64_t err_config_error = -13;
 
-    /// @brief Maps a web sub-error code v into the reserved web error range (returns -10000 - v). 这里是专门为web开出的错误列表
+    /**
+     * @brief Map a web sub-error index @p v into the reserved web error range. / 将网络子错误码映射至保留的 Web 错误码区间（-10000 - v）。
+     * @param v Non-negative web sub-error offset. / 非负的 Web 子错误偏移量。
+     * @return Encoded error code in the reserved web error range. / 编码后的保留区间错误码。
+     * @par Original Comment:
+     * 这里是专门为web开出的错误列表
+     */
     constexpr int64_t err_web(int64_t v){return -10000 - v;}
     /// @brief get_client: no client matched the lookup key. get client找不到客户端
     constexpr int64_t err_gclient_not_found = err_web(0);

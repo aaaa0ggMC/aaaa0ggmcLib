@@ -1,7 +1,7 @@
 /**
  * @file table.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 现代化表格生成与排版引擎模块接口 (alib6.table)
+ * @brief Unicode-aware terminal table layout engine with PMR cells and ANSI tag propagation / 现代化表格生成与排版引擎模块 (alib6.table)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -149,6 +149,7 @@ export namespace alib6::table {
         Cell& operator<<(alib6::log::log_tag t) {
             auto& tag = tags.emplace_back(t.category, t.payload);
             tag.set_pos(cache_str.size());
+            calced = false;
             return *this;
         }
 
@@ -180,6 +181,7 @@ export namespace alib6::table {
             } else {
                 std::format_to(std::back_inserter(cache_str), "{}", std::forward<T>(val));
             }
+            calced = false;
             return *this;
         }
     };
@@ -280,10 +282,18 @@ export namespace alib6::table {
         }
 
         void set_view(u32 row, u32 col, u32 row_count, u32 col_count) noexcept {
+            if (row_count == 0 || col_count == 0) {
+                top_row = 1;
+                left_col = 1;
+                bottom_row = 0;
+                right_col = 0;
+                view_fixed = true;
+                return;
+            }
             top_row = row;
             left_col = col;
-            bottom_row = row + row_count - 1;
-            right_col = col + col_count - 1;
+            bottom_row = static_cast<usize>(row) + row_count - 1;
+            right_col = static_cast<usize>(col) + col_count - 1;
             view_fixed = true;
         }
 
@@ -328,8 +338,8 @@ export namespace alib6::table {
             usize total_rows = access_row(bottom_row) + 1;
             usize total_cols = access_col(right_col) + 1;
 
-            std::vector<usize> col_widths(total_cols, 0);
-            std::vector<usize> row_heights(total_rows, 0);
+            pmr::vector<usize> col_widths(total_cols, 0, resource);
+            pmr::vector<usize> row_heights(total_rows, 0, resource);
 
             // 预处理所有单元格字符串尺寸
             for (auto& [pos, cell] : cells) {
@@ -357,18 +367,24 @@ export namespace alib6::table {
                 if (h == 0) h = 1;
             }
 
-            auto make_spaces = [](usize count) -> pmr::string {
-                return pmr::string(count, ' ');
+            pmr::string space_buf(resource);
+            pmr::string rep_buf(resource);
+
+            auto make_spaces = [&space_buf](usize count) -> std::string_view {
+                if (count == 0) return {};
+                if (space_buf.size() < count) space_buf.resize(count, ' ');
+                return std::string_view(space_buf.data(), count);
             };
 
-            auto repeat_str = [](std::string_view pattern, usize count) -> pmr::string {
-                pmr::string res;
-                if (pattern.empty() || count == 0) return res;
-                res.reserve(pattern.size() * count);
+            auto repeat_str = [&rep_buf](std::string_view pattern, usize count) -> std::string_view {
+                if (pattern.empty() || count == 0) return {};
+                usize needed = pattern.size() * count;
+                rep_buf.clear();
+                rep_buf.reserve(needed);
                 for (usize i = 0; i < count; ++i) {
-                    res.append(pattern);
+                    rep_buf.append(pattern);
                 }
-                return res;
+                return std::string_view(rep_buf.data(), rep_buf.size());
             };
 
             auto append_chunk = [&](std::string_view s) {
@@ -552,6 +568,7 @@ export namespace alib6::table {
             pmr::vector<alib6::log::LogCustomTag>& tags;
         } ctx{*this, cache_str, tags};
         inner_tbl.render_into_context(ctx);
+        calced = false;
         return *this;
     }
 

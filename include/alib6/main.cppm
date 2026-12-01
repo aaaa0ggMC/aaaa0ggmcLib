@@ -1,7 +1,7 @@
 /**
  * @file main.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief alib6 主模块聚合导出
+ * @brief Top-level umbrella module exporting all alib6 submodules / alib6 主模块聚合导出入口
  * @version 6.0
  * @date 2026-08-26
  * 

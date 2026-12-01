@@ -1,7 +1,7 @@
 /**
  * @file task.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 协程任务包装器 (alib6.co:task)
+ * @brief Resumable std::generator Task wrapper and fallback OnErr adapter / 协程任务包装器 (alib6.co:task)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -25,7 +25,9 @@ import :concepts;
 export namespace alib6::co {
 
     /**
-     * @brief 基于 C++23 std::generator 的协程任务轻量封装
+     * @brief Lightweight resumable task wrapper around C++23 std::generator / 基于 C++23 std::generator 的协程任务轻量封装
+     * @tparam T Value type yielded by `std::generator<T>` / 生成器产出元素类型
+     * @note Moving an already-started (`inited == true`) Task triggers `alib6::panic` because `current` holds a generator iterator tied to the coroutine handle / 禁止移动已启动 (`inited == true`) 的 Task；直接传入非捕获/无状态函数指针外的不安全右值 callable 的构造已显式 `= delete` 以避免悬垂引用
      */
     template<class T>
     struct Task {

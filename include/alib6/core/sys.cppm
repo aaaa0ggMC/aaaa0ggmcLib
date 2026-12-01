@@ -1,7 +1,7 @@
 /**
  * @file sys.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 系统信息获取、硬件监控与终端配置 (接口定义)
+ * @brief System hardware/memory inspection and terminal setup / 系统信息获取、硬件监控与终端配置 (接口定义)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -47,17 +47,21 @@ export namespace alib6::sys {
     };
 
     /**
-     * @brief 获取当前 CPU 品牌/型号字符串
+     * @brief Query current CPU brand/model string / 获取当前 CPU 品牌/型号字符串
+     * @param mem PMR memory resource for the returned string / 用于分配返回字符串的 PMR 内存资源
+     * @return pmr::string CPU brand string or "Unknown" on failure / CPU 型号字符串（失败返回 "Unknown"）
      */
     [[nodiscard]] pmr::string get_cpu_brand(memory_resource* mem = get_default_resource());
 
     /**
-     * @brief 获取当前进程内存占用
+     * @brief Query current process physical (RSS) and virtual memory usage / 获取当前进程物理与虚拟内存占用
+     * @return ProgramMemUsage Memory usage statistics in bytes / 字节单位的进程内存统计
      */
     [[nodiscard]] ProgramMemUsage get_prog_mem_usage() noexcept;
 
     /**
-     * @brief 获取系统全局内存占用情况
+     * @brief Query system-wide physical/swap memory usage / 获取系统全局物理与交换区内存占用情况
+     * @return GlobalMemUsage System memory statistics in bytes (Linux virtual_* fields remain 0) / 系统内存统计
      */
     [[nodiscard]] GlobalMemUsage get_global_mem_usage() noexcept;
 

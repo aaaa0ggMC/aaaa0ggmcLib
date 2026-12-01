@@ -1,7 +1,7 @@
 /**
  * @file str.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 字符串处理、编码转义、格式转换与字符串池 (接口定义)
+ * @brief String trimming, splitting, C-style escape/unescape, interning StringPool, and PMR conversions / 字符串处理、转义、字符串池与 PMR 类型转换 (alib6.core:str)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -56,7 +56,12 @@ export namespace alib6::str {
     }
 
     /**
-     * @brief 分割字符串 (按字符串分隔符，返回 PMR 切片数组)
+     * @brief Split a string by a multi-character delimiter (zero-copy views) / 按字符串分隔符分割字符串（返回零拷贝视图数组）
+     * @param source Input string view / 待分割源串
+     * @param sep Delimiter string (if empty, returns `{source}`) / 分隔符（为空时返回原串切片）
+     * @param mem PMR memory resource for the returned vector / 结果向量的 PMR 内存资源
+     * @return pmr::vector<std::string_view> Slices referencing `source` / 指向 `source` 的切片向量
+     * @note Returned `std::string_view` slices borrow `source`; caller must ensure `source` outlives the returned vector / 返回切片借用 `source` 生命周期
      */
     [[nodiscard]] pmr::vector<std::string_view> split(
         std::string_view source,
@@ -65,7 +70,11 @@ export namespace alib6::str {
     );
 
     /**
-     * @brief 分割字符串 (按单字符分隔符)
+     * @brief Split a string by a single character delimiter / 按单字符分隔符分割字符串
+     * @param source Input string view / 待分割源串
+     * @param sep Delimiter character / 分隔字符
+     * @param mem PMR memory resource for the returned vector / 结果向量的 PMR 内存资源
+     * @return pmr::vector<std::string_view> Slices referencing `source` / 指向 `source` 的切片向量
      */
     [[nodiscard]] pmr::vector<std::string_view> split(
         std::string_view source,
@@ -74,27 +83,40 @@ export namespace alib6::str {
     );
 
     /**
-     * @brief 转大写字符串
+     * @brief Convert ASCII characters in input to uppercase / 将输入字符串转为 ASCII 大写
+     * @param input Source string / 源字符串
+     * @param mem PMR memory resource for output string / 输出字符串 PMR 内存资源
      */
     [[nodiscard]] pmr::string to_upper(std::string_view input, memory_resource* mem = get_default_resource());
 
     /**
-     * @brief 转小写字符串
+     * @brief Convert ASCII characters in input to lowercase / 将输入字符串转为 ASCII 小写
+     * @param input Source string / 源字符串
+     * @param mem PMR memory resource for output string / 输出字符串 PMR 内存资源
      */
     [[nodiscard]] pmr::string to_lower(std::string_view input, memory_resource* mem = get_default_resource());
 
     /**
-     * @brief 解析转义字符串 (如 \\n -> 换行, \\uXXXX -> UTF-8, \\xHH -> 十六进制)
+     * @brief Unescape C-style escape sequences (`\n`, `\xHH`, `\uXXXX`, `\UXXXXXXXX`, octal) / 解析 C 风格转义序列
+     * @param in Escaped input string / 含转义序列的输入串
+     * @param mem PMR memory resource for decoded string / 输出字符串 PMR 内存资源
+     * @note Returns an owned `pmr::string` (no `thread_local` buffer aliasing) / 返回独立 `pmr::string`，无 `thread_local` 覆盖风险
      */
     [[nodiscard]] pmr::string unescape(std::string_view in, memory_resource* mem = get_default_resource());
 
     /**
-     * @brief 对字符串进行转义序列化
+     * @brief Escape control characters and optionally non-ASCII UTF-8 bytes (`\uXXXX`/`\UXXXXXXXX`) / 转义控制字符及可选非 ASCII 字符
+     * @param in Raw input string / 原始输入串
+     * @param ensure_ascii Escape non-ASCII UTF-8 code points when true / 为 true 时将非 ASCII 码点转义为 `\uXXXX` 或 `\UXXXXXXXX`
+     * @param mem PMR memory resource for escaped string / 输出字符串 PMR 内存资源
+     * @note Uses C-style escapes (`\a`, `\v`, `\e`, `\xNN`); JSON serialization uses RFC 8259 escaping instead / 采用 C 风格转义，区别于 JSON 的 RFC 8259 转义
      */
     [[nodiscard]] pmr::string escape(std::string_view in, bool ensure_ascii = false, memory_resource* mem = get_default_resource());
 
     /**
-     * @brief 基于 PMR 的透明哈希字符串常量池
+     * @brief PMR-backed transparent string interning pool / 基于 PMR 的透明哈希字符串常量池
+     * @tparam StringType Stored owning string type (default `pmr::string`) / 内部存储字符串类型
+     * @note Returned `std::string_view` remains valid until the pool is destroyed or cleared (node-based unordered_set pointer stability) / 返回视图在池生命周期内有效（基于 unordered_set 节点地址稳定性）
      */
     template<Cast<std::string_view> StringType = pmr::string>
     struct StringPool {
@@ -112,7 +134,11 @@ export namespace alib6::str {
             if (it != pool.end()) {
                 return *it;
             }
-            return *pool.emplace(StringType(input, pool.get_allocator())).first;
+            if constexpr (std::uses_allocator_v<StringType, pmr::polymorphic_allocator<char>>) {
+                return *pool.emplace(StringType(input, pool.get_allocator())).first;
+            } else {
+                return *pool.emplace(StringType(input)).first;
+            }
         }
     };
 
@@ -133,20 +159,26 @@ export namespace alib6::ext {
         } else if constexpr (std::same_as<DecayT, char>) {
             return pmr::string(1, v, mem);
         } else if constexpr (std::integral<DecayT>) {
-            char cbuf[32];
+            char cbuf[64];
             auto res = std::to_chars(cbuf, cbuf + sizeof(cbuf), v);
+            if (res.ec != std::errc{}) return pmr::string(mem);
             return pmr::string(cbuf, static_cast<usize>(res.ptr - cbuf), mem);
         } else if constexpr (std::floating_point<DecayT>) {
             char cbuf[64];
             auto res = std::to_chars(cbuf, cbuf + sizeof(cbuf), v);
+            if (res.ec != std::errc{}) return pmr::string(mem);
             return pmr::string(cbuf, static_cast<usize>(res.ptr - cbuf), mem);
         } else {
             pmr::string str(mem);
+#ifdef ALIB6_FLAG_USE_EXCEPTIONS
             try {
                 std::format_to(std::back_inserter(str), "{}", v);
             } catch (...) {
                 str = ALIB6_STR_FAILED_TO_FORMAT;
             }
+#else
+            std::format_to(std::back_inserter(str), "{}", v);
+#endif
             return str;
         }
     }
@@ -161,17 +193,27 @@ export namespace alib6::ext {
         ErrorWrapper err = {}
     ) {
         if constexpr (std::is_same_v<T, bool>) {
-            if (v == "true" || v == "1" || v == "TRUE" || v == "True") return true;
-            if (v == "false" || v == "0" || v == "FALSE" || v == "False") return false;
-            err.report("Invalid boolean literal: '{}'", v);
+            if (v == "true" || v == "1" || v == "TRUE" || v == "True") {
+                if (iresult) *iresult = {v.data() + v.size(), std::errc{}};
+                return true;
+            }
+            if (v == "false" || v == "0" || v == "FALSE" || v == "False") {
+                if (iresult) *iresult = {v.data() + v.size(), std::errc{}};
+                return false;
+            }
+            if (iresult) {
+                *iresult = {v.data(), std::errc::invalid_argument};
+            } else {
+                err.report("Invalid boolean literal: '{}'", v);
+            }
             return false;
         } else if constexpr (std::is_arithmetic_v<T>) {
             T val = T();
             auto result = std::from_chars(v.data(), v.data() + v.size(), val);
             if (iresult) {
                 *iresult = result;
-            } else if (result.ec != std::errc()) {
-                err.report("Failed to parse number from '{}': {}", v, std::make_error_code(result.ec).message());
+            } else if (result.ec != std::errc() || result.ptr != v.data() + v.size()) {
+                err.report("Failed to parse number from '{}'", v);
             }
             return val;
         } else if constexpr (Cast<std::string_view, T>) {

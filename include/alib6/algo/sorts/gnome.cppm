@@ -1,7 +1,7 @@
 /**
  * @file gnome.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 地精排序 (alib6.algo:sort.gnome)
+ * @brief Gnome sort / 地精排序 (alib6.algo:sort.gnome)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -19,6 +19,9 @@ import :base;
 
 export namespace alib6::algo {
 
+    /**
+     * @brief Sort `[i_begin, i_end)` using gnome sort / 使用地精排序对 `[i_begin, i_end)` 排序
+     */
     template<
         IsRandomAccessIterator IterType,
         IsCompareFn<typename std::iterator_traits<IterType>::value_type> CompareFn,
@@ -45,6 +48,9 @@ export namespace alib6::algo {
         }
     }
 
+    /**
+     * @brief Sort `[i_begin, i_end)` using gnome sort / 使用地精排序对 `[i_begin, i_end)` 排序
+     */
     template<
         IsRandomAccessIterator IterType,
         IsInjectFn InjectFn = std::nullptr_t

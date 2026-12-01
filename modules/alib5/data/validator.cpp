@@ -1,7 +1,12 @@
+/**
+ * @file validator.cpp
+ * @brief Schema DSL compiler (`Validator::from_adata`) and iterative DFS validator (`Validator::validate`). / Schema DSL 编译器与迭代 DFS 校验引擎实现。
+ */
 #include <alib5/adata.h>
 
 using namespace alib5;
 
+/// @brief Check whether @p doc satisfies @p node's `TypeRestrict` and return `(matched, actual_type)`. / 检查节点类型是否匹配规则约束。
 static std::pair<bool,Validator::Node::TypeRestrict> simp_validate_type(const dadata_t & doc,Validator::Node & node){
     using enum Validator::Node::TypeRestrict;
     using enum dadata_t::Type;
@@ -50,6 +55,7 @@ static std::pair<bool,Validator::Node::TypeRestrict> simp_validate_type(const da
     return {false,ext != RNone ? ext : data_type};
 }
 
+/// @brief Convert `TypeRestrict` enum into diagnostic string representation. / 将 `TypeRestrict` 枚举转为诊断可读字符串。
 static std::string_view node_type_str(Validator::Node::TypeRestrict t){
     switch(t){
         case Validator::Node::RNone:   return "None";
@@ -91,7 +97,6 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
     };
     std::vector<ONext> object_next;
     frames.emplace_back(&doc,&root,"",-1,false);
-    int depth = 0;
 
     while(!frames.empty()){
         auto [d,n,key,index,relaxed_missing] = frames.back();
@@ -99,7 +104,6 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
 
         if (d == nullptr) {
             if(!visit_tree.empty())visit_tree.pop_back();
-            --depth;
             continue;
         }
 
@@ -289,7 +293,6 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
             if(n->is_tuple){ // 说明每个rule都是不一致的
                 auto & arr = d->array();
                 push_vis();
-                ++depth;
                 frames.emplace_back(nullptr,nullptr);
                 for(size_t i = 0;i < arr.size();++i){
                     // alib6 parity: 数据比 schema 的 TUPLE 规则长时直接 break 并报错，
@@ -313,7 +316,6 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
                 }
             }else if(!n->array_subs.empty()){
                 push_vis();
-                ++depth;
                 auto & arr = d->array();
                 frames.emplace_back(nullptr,nullptr);
                 for(size_t i = 0;i < arr.size();++i){
@@ -324,8 +326,6 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
             }
         }else if(d->is_object()){
             auto & obj = d->object();
-            bool fail = false;
-            ++depth;
             frames.emplace_back(nullptr,nullptr);
             
             object_next.clear();
@@ -365,7 +365,6 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
                                 get_vitree(),
                                 k
                             );
-                            fail = true;
                             success = false;
                             break;
                         }
@@ -380,7 +379,7 @@ bool ALIB5_API Validator::validate(dadata_t & doc,Result & result,bool ignore_mi
             /// 因为前面有输出,所以push_vis需要靠后
             push_vis();
            
-            if(fail)continue;
+            if(!success && object_next.empty())continue;
             for(auto & i : object_next){
                 frames.emplace_back(&obj.children[i.index],i.n,i.name,-1,i.relaxed_missing);
             }
@@ -440,7 +439,7 @@ std::pmr::string Validator::from_adata(const AData & doc){
         while(true){
             bg_parse.clear();
             // std::cout << current.view() << std::endl;
-            for(auto ch : current.view())bg_parse.push_back(std::toupper(ch));
+            for(auto ch : current.view())bg_parse.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
             if(bg_parse == "OPTIONAL"){
                 restriction.required = false;
                 // std::cout << "OPTIONAL OCCURRED" << std::endl;
@@ -453,7 +452,7 @@ std::pmr::string Validator::from_adata(const AData & doc){
                 auto v = cursor.next();
                 if(v){
                     bg_parse.clear();
-                    for(auto ch : v.view())bg_parse.push_back(std::toupper(ch));
+                    for(auto ch : v.view())bg_parse.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
                     if(bg_parse == "NONE")restriction.type_restrict = restriction.RNone;
                     else if(bg_parse == "NULL")restriction.type_restrict = restriction.RNull;
                     else if(bg_parse == "INT")restriction.type_restrict = restriction.RInt;
@@ -565,7 +564,12 @@ std::pmr::string Validator::from_adata(const AData & doc){
                 // 保存原始数据,后面to<double> to<int> ...
                 *op = c.view();
             }else{
-                // ignore useless tokens
+                std::format_to(std::back_inserter(errors),
+                    "Unknown directive \"{}\" in schema! VISIT_TREE:{} \n",
+                    current.view(),
+                    visit_tree
+                );
+                return false;
             }
             current = cursor.next();
             if(current.view() == "")break;
@@ -633,7 +637,7 @@ std::pmr::string Validator::from_adata(const AData & doc){
                 }
 
                 bg_parse.clear();
-                for(auto ch : val[0].value().to<std::string>())bg_parse.push_back(std::toupper(ch));
+                for(auto ch : val[0].value().to<std::string>())bg_parse.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
                 if(bg_parse != "LIST" && bg_parse != "TUPLE"){
                     vi_offset = 1;
                     bg_parse = "LIST";

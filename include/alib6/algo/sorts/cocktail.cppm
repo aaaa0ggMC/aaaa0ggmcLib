@@ -1,7 +1,7 @@
 /**
  * @file cocktail.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 鸡尾酒双向冒泡排序 (alib6.algo:sort.cocktail)
+ * @brief Bidirectional cocktail shaker sort / 鸡尾酒双向冒泡排序 (alib6.algo:sort.cocktail)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -19,6 +19,9 @@ import :base;
 
 export namespace alib6::algo {
 
+    /**
+     * @brief Sort `[i_begin, i_end)` using bidirectional cocktail shaker sort / 使用双向鸡尾酒排序对 `[i_begin, i_end)` 排序
+     */
     template<
         IsRandomAccessIterator IterType,
         IsCompareFn<typename std::iterator_traits<IterType>::value_type> CompareFn,
@@ -31,7 +34,7 @@ export namespace alib6::algo {
         auto begin = make_inject_iterator(i_begin, i_inject, 0);
         auto end = make_inject_iterator(i_end, i_inject, std::distance(i_begin, i_end));
 
-        if (begin == end) return;
+        if (std::distance(begin, end) <= 1) return;
         bool swapped = true;
         auto start = begin;
         auto finish = end - 1;
@@ -49,7 +52,8 @@ export namespace alib6::algo {
             swapped = false;
             --finish;
 
-            for (auto i = finish - 1; i >= start; --i) {
+            for (auto i = finish; i > start;) {
+                --i;
                 if (compare(*(i + 1), *i, reverse)) {
                     std::swap(*i, *(i + 1));
                     inject(i.get_index(), (i + 1).get_index());
@@ -60,6 +64,9 @@ export namespace alib6::algo {
         }
     }
 
+    /**
+     * @brief Sort `[i_begin, i_end)` using bidirectional cocktail shaker sort / 使用双向鸡尾酒排序对 `[i_begin, i_end)` 排序
+     */
     template<
         IsRandomAccessIterator IterType,
         IsInjectFn InjectFn = std::nullptr_t

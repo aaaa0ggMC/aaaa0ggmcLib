@@ -139,8 +139,18 @@ namespace alib5::storage {
         /// @brief Count the bits set to 0 within the first @p total_bits positions.
         inline size_t count_0(size_t total_bits) const {
             if (total_bits == 0) return 0;
-            size_t ones = count_1();
-            return total_bits > ones ? total_bits - ones : 0;
+            size_t ones = 0;
+            const size_t full_words = total_bits / data_size;
+            const size_t rem_bits = total_bits % data_size;
+            const size_t limit = std::min(full_words, mask.size());
+            for (size_t i = 0; i < limit; ++i) {
+                ones += static_cast<size_t>(std::popcount(mask[i]));
+            }
+            if (rem_bits > 0 && full_words < mask.size()) {
+                const store_t tail_mask = (store_t(1) << rem_bits) - 1;
+                ones += static_cast<size_t>(std::popcount(mask[full_words] & tail_mask));
+            }
+            return total_bits - ones;
         }
 
         /// @brief Find the first set bit at or after @p start_pos (nullopt when none).
@@ -166,7 +176,7 @@ namespace alib5::storage {
         inline std::optional<size_t> find_next_0(size_t start_pos, size_t max_elements) const {
             if (start_pos >= max_elements) return std::nullopt;
             size_t word_idx = start_pos / data_size;
-            if (word_idx >= mask.size()) return std::nullopt;
+            if (word_idx >= mask.size()) return start_pos;
 
             size_t offset = start_pos % data_size;
             store_t current_word = (~mask[word_idx]) & (~store_t(0) << offset);
@@ -178,7 +188,8 @@ namespace alib5::storage {
                     return std::nullopt;
                 }
                 ++word_idx;
-                if (word_idx >= mask.size() || word_idx * data_size >= max_elements) break;
+                if (word_idx * data_size >= max_elements) break;
+                if (word_idx >= mask.size()) return word_idx * data_size;
                 current_word = ~mask[word_idx];
             }
             return std::nullopt;
@@ -272,11 +283,44 @@ namespace alib5::storage {
             return *this;
         }
 
-        /// @brief alib6 parity: 构造时可注入内存资源 / allocator-aware construction
+        /// @brief PMR allocator alias enabling uses-allocator construction in PMR containers. / PMR 多态分配器别名。
+        using allocator_type = std::pmr::polymorphic_allocator<std::byte>;
+
+        /**
+         * @brief Construct a MonoBitSet sized for at least @p elements bits using @p mem. / 构造至少容纳 @p elements 位的 MonoBitSet。
+         * @param elements Initial minimum bit capacity (default `0`). / 初始最小容量位数（默认 `0`）。
+         * @param mem PMR memory resource backing @ref mask (defaults to `std::pmr::get_default_resource()`). / @ref mask 使用的 PMR 内存资源。
+         */
         explicit MonoBitSet(size_t elements = 0, std::pmr::memory_resource* mem = std::pmr::get_default_resource())
             : mask(mem) {
-            ensure(elements);
+            if (elements > 0) ensure(elements);
         }
+
+        /// @brief Allocator-extended copy constructor using @p mem. / 指定内存资源 @p mem 的拷贝构造函数。
+        MonoBitSet(const MonoBitSet& other, std::pmr::memory_resource* mem)
+            : mask(other.mask, mem) {}
+
+        /// @brief Allocator-extended copy constructor using `alloc.resource()`. / 分配器扩展拷贝构造函数。
+        MonoBitSet(const MonoBitSet& other, const allocator_type& alloc)
+            : mask(other.mask, alloc.resource()) {}
+
+        /// @brief Default move constructor. / 默认移动构造函数。
+        MonoBitSet(MonoBitSet&& other) ALIB5_NOEXCEPT = default;
+
+        /// @brief Allocator-extended move constructor using @p mem. / 指定内存资源 @p mem 的移动构造函数。
+        MonoBitSet(MonoBitSet&& other, std::pmr::memory_resource* mem)
+            : mask(std::move(other.mask), mem) {}
+
+        /// @brief Allocator-extended move constructor using `alloc.resource()`. / 分配器扩展移动构造函数。
+        MonoBitSet(MonoBitSet&& other, const allocator_type& alloc)
+            : mask(std::move(other.mask), alloc.resource()) {}
+
+        /// @brief Default copy constructor. / 默认拷贝构造函数。
+        MonoBitSet(const MonoBitSet&) = default;
+        /// @brief Default copy assignment operator. / 默认拷贝赋值运算符。
+        MonoBitSet& operator=(const MonoBitSet&) = default;
+        /// @brief Default move assignment operator. / 默认移动赋值运算符。
+        MonoBitSet& operator=(MonoBitSet&&) = default;
     };
 
     /// @brief 历史命名别名兼容 / legacy name alias (alib6 parity)
@@ -285,18 +329,18 @@ namespace alib5::storage {
     //// FreelistLinearStorage ////
 
     /**
-     * @brief Linear storage combining a vector, a free list, and a monotonic bitset for slot availability.
+     * @brief Linear storage combining a contiguous container, a free-slot index stack, and a monotonic bitset for slot availability. / 结合连续容器、空闲槽位栈与单调位图的线性槽位复用存储器。
      *
-     * @tparam T        Stored value type.
-     * @tparam Internal Backing container type (default: pmr::vector<T>).
+     * @tparam T        Stored element type. / 存储的元素类型。
+     * @tparam Internal Backing container type (default: `std::pmr::vector<T>`). / 底层容器类型（默认 `std::pmr::vector<T>`）。
      *
-     * When reusing a freed slot, reset(Args...) is preferred over destruct+construct if available.
+     * @note PMR & reuse: `mr_data` backs both @ref data and @ref available_bits, while `mr_free` backs @ref free_elements. When reusing a freed slot, `reset(Args...)` is preferred over destroy+construct if `CanReset<T, Ts...>` holds; if `NeedDataCleanup<T>` holds, `d_cleanup()` is called on `remove()`, `clear()`, and destruction. / PMR 与复用：`mr_data` 驱动 @ref data 与 @ref available_bits，`mr_free` 驱动 @ref free_elements；槽位复用优先调用 `reset()`，若支持 `d_cleanup()` 则在移除、清空与析构时自动触发。
      */
     template<class T, class Internal = std::pmr::vector<T>>
     struct ALIB5_API FreelistLinearStorage {
-        Internal data;
-        std::pmr::vector<size_t> free_elements;
-        MonoBitSet available_bits;  ///< 1 = slot is free
+        Internal data;                          ///< Backing element storage. / 底层元素存储容器。
+        std::pmr::vector<size_t> free_elements; ///< Stack of recycled free slot indices. / 待复用空闲槽位索引栈。
+        MonoBitSet available_bits;              ///< Availability bitmap (`1` = free, `0` = occupied). / 槽位可用性位图（`1` 表示空闲，`0` 表示已占用）。
 
         using reference = T&;
         using const_reference = const T&;
@@ -304,13 +348,17 @@ namespace alib5::storage {
 
         //// Capacity & access ////
 
+        /// @brief Forward capacity reservation to the backing container. / 预留底层容器容量。
         inline auto reserve(size_t sz) { return data.reserve(sz); }
+        /// @brief Total allocated slots (occupied + free). / 槽位总数（已占用 + 空闲）。
         inline size_t size() const { return data.size(); }
+        /// @brief Backing container capacity. / 底层容器当前容量。
         inline size_t capacity() const { return data.capacity(); }
+        /// @brief True if no slots have been allocated yet (`data.empty()`). / 底层容器是否为空。
         inline bool empty() const { return data.empty(); }
 
         /**
-         * @brief Number of slots currently holding live elements (total slots minus free slots).
+         * @brief Number of slots currently holding live elements (total slots minus free slots). / 当前存活元素槽位数。
          *
          * alib6 parity: `occupied_count()` is derived from `data.size() - free_elements.size()`,
          * so it stays correct after slot reuse instead of relying on bitset popcount.
@@ -319,19 +367,20 @@ namespace alib5::storage {
             return data.size() >= free_elements.size() ? data.size() - free_elements.size() : 0;
         }
 
-        /// @brief Number of slots currently sitting on the free list.
+        /// @brief Number of slots currently sitting on the free list. / 当前空闲链表中的槽位数。
         inline size_t free_count() const { return free_elements.size(); }
 
-        /// @brief Check whether the slot at @p index is occupied (not free).
+        /// @brief Check whether the slot at @p index is occupied (not free). / 检查 @p index 槽位是否已占用。
         inline bool is_occupied(size_t index) const {
             return index < data.size() && !available_bits.get(index);
         }
 
-        /// @brief Check whether the slot at @p index is free.
+        /// @brief Check whether the slot at @p index is free. / 检查 @p index 槽位是否空闲。
         inline bool is_free(size_t index) const {
             return index < data.size() && available_bits.get(index);
         }
 
+        /// @brief Mutable slot access by @p index (bounds-checked via `panic_if` for associative `Internal`). / 按 @p index 获取可变槽位引用。
         inline reference operator[](size_t index) {
             if constexpr (requires { data.find(index); }) {
                 auto it = data.find(index);
@@ -342,6 +391,7 @@ namespace alib5::storage {
             }
         }
 
+        /// @brief Const slot access by @p index. / 按 @p index 获取只读槽位引用。
         inline const_reference operator[](size_t index) const {
             if constexpr (requires { data.find(index); }) {
                 auto it = data.find(index);
@@ -355,7 +405,7 @@ namespace alib5::storage {
         //// Lifecycle ////
 
         /**
-         * @brief Drop every element, releasing the storage back to its initial state.
+         * @brief Drop every element, releasing the storage back to its initial state. / 清空全部槽位并复位空闲表与位图。
          *
          * Mirrors alib6 `FreelistLinearStorage::clear()`: elements that declare
          * `d_cleanup()` get the hook invoked before the backing container is wiped,
@@ -370,6 +420,12 @@ namespace alib5::storage {
             free_elements.clear();
         }
 
+        /**
+         * @brief Construct storage with optional initial reservation and separate PMR resources for data/bitset vs free list. / 构造存储器，支持预留容量并分别指定数据/位图与空闲列表的 PMR 内存资源。
+         * @param reserve_size Initial slot capacity to reserve (default `0`). / 初始预留槽位数。
+         * @param mr_data PMR memory resource for @ref data and @ref available_bits. / 用于 @ref data 与 @ref available_bits 的 PMR 内存资源。
+         * @param mr_free PMR memory resource for @ref free_elements. / 用于 @ref free_elements 的 PMR 内存资源。
+         */
         inline FreelistLinearStorage(
             size_t reserve_size = 0,
             std::pmr::memory_resource* mr_data = std::pmr::get_default_resource(),
@@ -378,6 +434,7 @@ namespace alib5::storage {
             data.reserve(reserve_size);
         }
 
+        /// @brief Allocator-extended copy constructor routing all internal buffers to @p mr. / 指定内存资源 @p mr 的拷贝构造函数。
         inline FreelistLinearStorage(const FreelistLinearStorage& other, std::pmr::memory_resource* mr)
             : data(other.data, mr), free_elements(other.free_elements, mr)
             // alib6 parity: 按 word 数重建容量后再整体拷贝，避免 pmr 位图错配
@@ -385,16 +442,26 @@ namespace alib5::storage {
             available_bits = other.available_bits;
         }
 
+        /// @brief Move constructor transferring backing containers. / 移动构造函数。
         inline FreelistLinearStorage(FreelistLinearStorage&& other) ALIB5_NOEXCEPT
             : data(std::move(other.data))
             , free_elements(std::move(other.free_elements))
             , available_bits(std::move(other.available_bits)) {}
 
+        /// @brief Allocator-extended move constructor routing internal buffers to @p mr. / 指定内存资源 @p mr 的移动构造函数。
         inline FreelistLinearStorage(FreelistLinearStorage&& other, std::pmr::memory_resource* mr)
             : data(std::move(other.data), mr)
             , free_elements(std::move(other.free_elements), mr)
-            , available_bits(std::move(other.available_bits)) {}
+            , available_bits(std::move(other.available_bits), mr) {}
 
+        /// @brief Destructor invoking `d_cleanup()` on live elements if `NeedDataCleanup<T>` holds. / 析构函数（若满足 `NeedDataCleanup<T>` 则对存活元素调用 `d_cleanup()`）。
+        ~FreelistLinearStorage() {
+            if constexpr (NeedDataCleanup<T>) {
+                for_each([&](T& item) { item.d_cleanup(); });
+            }
+        }
+
+        /// @brief Copy assignment operator. / 拷贝赋值运算符。
         FreelistLinearStorage& operator=(const FreelistLinearStorage& other) {
             if (this == &other) [[unlikely]] return *this;
             data = other.data;
@@ -403,6 +470,7 @@ namespace alib5::storage {
             return *this;
         }
 
+        /// @brief Move assignment operator. / 移动赋值运算符。
         FreelistLinearStorage& operator=(FreelistLinearStorage&& other) ALIB5_NOEXCEPT {
             if (this == &other) [[unlikely]] return *this;
             data = std::move(other.data);
@@ -472,17 +540,24 @@ namespace alib5::storage {
         inline T& next_free_with_index(size_t& out_index, Ts&&... args) {
             panic_debug(free_elements.empty(), "No free elements in storage!");
             size_t index = free_elements.back();
-            available_bits.reset(index);
-            free_elements.pop_back();
-            out_index = index;
-
             T& ref = (*this)[index];
             if constexpr (CanReset<T, Ts...>) {
                 ref.reset(std::forward<Ts>(args)...);
+            } else if constexpr (std::is_nothrow_constructible_v<T, Ts...>) {
+                std::destroy_at(&ref);
+                std::construct_at(&ref, std::forward<Ts>(args)...);
             } else {
-                ref.~T();
-                new (&ref) T(std::forward<Ts>(args)...);
+                T tmp(std::forward<Ts>(args)...);
+                if constexpr (std::is_move_assignable_v<T>) {
+                    ref = std::move(tmp);
+                } else {
+                    std::destroy_at(&ref);
+                    std::construct_at(&ref, std::move(tmp));
+                }
             }
+            available_bits.reset(index);
+            free_elements.pop_back();
+            out_index = index;
             return ref;
         }
 

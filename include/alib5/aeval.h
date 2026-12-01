@@ -1,8 +1,8 @@
 /**
  * @file aeval.h
- * @brief Simple math expression evaluator. / 尝试做简单的数学解释器
+ * @brief Aggregate header for the lightweight math expression evaluator. / 轻量级数学表达式求值器聚合头。
  * @author aaaa0ggmc
- * @date 2026/06/18
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(c) 2026
  */

@@ -1,7 +1,7 @@
 /**
  * @file cmd.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 现代化命令行 CLI 解释与分发引擎实现
+ * @brief Implementation of CLI Command interpreter, hierarchical option scoping, and help tree rendering / 命令行 CLI 解释与分发引擎实现 (alib6.core)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -42,9 +42,9 @@ namespace {
         registered_options.push_back(opt);
 
         auto mem = alias_to_opt_idx.get_allocator().resource();
-        if (!opt.name.empty()) alias_to_opt_idx.emplace(pmr::string(opt.name, mem), idx);
-        if (!opt.short_name.empty()) alias_to_opt_idx.emplace(pmr::string(opt.short_name, mem), idx);
-        if (!opt.long_name.empty()) alias_to_opt_idx.emplace(pmr::string(opt.long_name, mem), idx);
+        if (!opt.name.empty()) alias_to_opt_idx.insert_or_assign(pmr::string(opt.name, mem), idx);
+        if (!opt.short_name.empty()) alias_to_opt_idx.insert_or_assign(pmr::string(opt.short_name, mem), idx);
+        if (!opt.long_name.empty()) alias_to_opt_idx.insert_or_assign(pmr::string(opt.long_name, mem), idx);
     }
 
     void Command::register_toggle(Toggle tog) {
@@ -52,9 +52,9 @@ namespace {
         registered_toggles.push_back(tog);
 
         auto mem = alias_to_toggle_idx.get_allocator().resource();
-        if (!tog.name.empty()) alias_to_toggle_idx.emplace(pmr::string(tog.name, mem), idx);
-        if (!tog.short_name.empty()) alias_to_toggle_idx.emplace(pmr::string(tog.short_name, mem), idx);
-        if (!tog.long_name.empty()) alias_to_toggle_idx.emplace(pmr::string(tog.long_name, mem), idx);
+        if (!tog.name.empty()) alias_to_toggle_idx.insert_or_assign(pmr::string(tog.name, mem), idx);
+        if (!tog.short_name.empty()) alias_to_toggle_idx.insert_or_assign(pmr::string(tog.short_name, mem), idx);
+        if (!tog.long_name.empty()) alias_to_toggle_idx.insert_or_assign(pmr::string(tog.long_name, mem), idx);
     }
 
     bool Command::Input::has(std::string_view name) const noexcept {
@@ -113,7 +113,8 @@ namespace {
     panalyser_t Command::judge_fn(
         pcursor_t* cursor,
         pmr::unordered_set<std::string_view>& found_t,
-        pmr::unordered_map<std::string_view, pvalue_t>& found_o
+        pmr::unordered_map<std::string_view, pvalue_t>& found_o,
+        bool& opt_terminated
     ) {
         pvalue_t nval;
         while (*cursor && (nval = cursor->peek())) {
@@ -127,18 +128,23 @@ namespace {
                 break;
             }
 
-            // 1. 尝试匹配 Option (如 --port=8080, --port 8080, -p 8080)
+            // 1. 尝试匹配 Option (如 --port=8080, --port 8080, -p 8080, -p8080)
             for (const auto& opt : registered_options) {
                 std::array<std::string_view, 3> keys = token_keys(opt);
                 for (auto k : keys) {
                     if (k.empty()) continue;
                     if (nval.data.starts_with(k)) {
-                        if (nval.data.size() > k.size() && nval.data[k.size()] != '=') {
+                        const bool is_short = (k.size() == 2 && k[0] == '-' && k[1] != '-');
+                        if (!is_short && nval.data.size() > k.size() && nval.data[k.size()] != '=') {
                             continue;
                         }
                         cursor->next();
-                        auto bundle = cursor->next_value_bundle("=");
-                        found_o.emplace(k, bundle.second);
+                        if (is_short && nval.data.size() > k.size() && nval.data[k.size()] != '=') {
+                            found_o.insert_or_assign(k, pvalue_t(nval.data.substr(k.size())));
+                        } else {
+                            auto bundle = cursor->next_value_bundle("=");
+                            found_o.insert_or_assign(k, bundle.second);
+                        }
                         matched = true;
                         break;
                     }
@@ -175,11 +181,9 @@ namespace {
         pmr::vector<pmr::unordered_map<std::string_view, pvalue_t>> find_options(mem);
         pmr::vector<Output> outputs(mem);
 
-        opt_terminated = false;
+        bool opt_terminated = false;
 
         // 根层（main 层）预扫描：吃掉「第一个路由 token 之前」的选项/开关，如 `prog -j -i /x mods list`。
-        // Router::match 只在每个路由 token 之后才调用 judge_fn，根节点此前没有这一步，
-        // 导致前置选项把整条路由挤成 remains。匹配规则与 judge_fn 一致。
         panalyser_t ana = parser.analyse();
         {
             auto& root_t = find_toggles.emplace_back();
@@ -197,15 +201,17 @@ namespace {
                     std::array<std::string_view, 3> keys = token_keys(opt);
                     for (auto k : keys) {
                         if (k.empty() || !tok.starts_with(k)) continue;
-                        if (tok.size() > k.size() && tok[k.size()] != '=') continue;
+                        const bool is_short = (k.size() == 2 && k[0] == '-' && k[1] != '-');
+                        if (!is_short && tok.size() > k.size() && tok[k.size()] != '=') continue;
                         usize eat = 1;
                         if (tok.size() > k.size()) {
-                            root_o.emplace(k, pvalue_t(tok.substr(k.size() + 1)));
+                            usize offset = (tok[k.size()] == '=') ? (k.size() + 1) : k.size();
+                            root_o.insert_or_assign(k, pvalue_t(tok.substr(offset)));
                         } else if (i + 1 < ana.inputs.size()) {
-                            root_o.emplace(k, pvalue_t(ana.inputs[i + 1]));
+                            root_o.insert_or_assign(k, pvalue_t(ana.inputs[i + 1]));
                             eat = 2;
                         } else {
-                            root_o.emplace(k, pvalue_t(false));
+                            root_o.insert_or_assign(k, pvalue_t(false));
                         }
                         ana.inputs.erase(ana.inputs.begin() + static_cast<std::ptrdiff_t>(i),
                                          ana.inputs.begin() + static_cast<std::ptrdiff_t>(i + eat));
@@ -240,27 +246,28 @@ namespace {
                 return judge_fn(
                     p,
                     find_toggles.emplace_back(),
-                    find_options.emplace_back()
+                    find_options.emplace_back(),
+                    opt_terminated
                 );
             },
-            [&](panalyser_t* ana) {
+            [&](panalyser_t* rem_ana) {
                 // remains 里的选项提取：已终止则整体跳过；否则只处理第一个 "--" 之前的部分，
                 // "--" 自身移除，其后的 token 原样保留为位置参数。inputs[0] 是占位的 "--REMAINS--"。
                 if (opt_terminated) return;
                 pmr::vector<std::string_view> tail(parser.resource);
                 bool had_dashdash = false;
                 {
-                    auto it = std::find(ana->inputs.begin() + 1, ana->inputs.end(), std::string_view("--"));
-                    if (it != ana->inputs.end()) {
+                    auto it = std::find(rem_ana->inputs.begin() + 1, rem_ana->inputs.end(), std::string_view("--"));
+                    if (it != rem_ana->inputs.end()) {
                         had_dashdash = true;
-                        tail.assign(it + 1, ana->inputs.end());
-                        ana->inputs.erase(it, ana->inputs.end());
+                        tail.assign(it + 1, rem_ana->inputs.end());
+                        rem_ana->inputs.erase(it, rem_ana->inputs.end());
                     }
                 }
                 struct TailRestore {
                     panalyser_t* a; pmr::vector<std::string_view>* t; bool on;
                     ~TailRestore() { if (on) a->inputs.insert(a->inputs.end(), t->begin(), t->end()); }
-                } restore{ana, &tail, had_dashdash};
+                } restore{rem_ana, &tail, had_dashdash};
 
                 pmr::unordered_set<std::string_view>* last_t = nullptr;
                 pmr::unordered_map<std::string_view, pvalue_t>* last_o = nullptr;
@@ -275,10 +282,9 @@ namespace {
                     std::array<std::string_view, 3> keys = token_keys(opt);
                     for (auto k : keys) {
                         if (k.empty()) continue;
-                        auto vec = ana->extract_options(k, "=");
+                        auto vec = rem_ana->extract_options(k, "=");
                         if (!vec.empty()) {
-                            last_o->emplace(k, vec.back());
-                            break;
+                            last_o->insert_or_assign(k, vec.back());
                         }
                     }
                 }
@@ -286,9 +292,8 @@ namespace {
                 for (const auto& tog : registered_toggles) {
                     std::array<std::string_view, 3> keys = token_keys(tog);
                     for (auto k : keys) {
-                        if (!k.empty() && ana->extract_flag(k)) {
+                        if (!k.empty() && rem_ana->extract_flag(k)) {
                             last_t->emplace(k);
-                            break;
                         }
                     }
                 }
@@ -336,7 +341,7 @@ namespace {
         return outputs;
     }
 
-    pmr::string Command::generate_help_string(memory_resource* mem) const {
+    pmr::string Command::generate_help_string(memory_resource* mem, bool color) const {
         pmr::string buf(mem);
 
         constexpr std::string_view STEP = "    ";
@@ -344,97 +349,110 @@ namespace {
         constexpr std::string_view TEE  = "├── ";
         constexpr std::string_view ELB  = "└── ";
 
-        // 1. 递归输出路由树 (DFS)
+        const std::string_view c_cyan   = color ? "\033[36m" : "";
+        const std::string_view c_yellow = color ? "\033[33m" : "";
+        const std::string_view c_green  = color ? "\033[32m" : "";
+        const std::string_view c_reset  = color ? "\033[0m" : "";
+
+        // 1. 递归输出路由树 (DFS，按键字典序排序保证确定性输出)
         struct NodeEntry {
             const RouterNode* node{nullptr};
             std::string_view name;
         };
 
-        std::vector<NodeEntry> stack;
-        for (const auto& [k, v] : router.root.children) {
-            stack.push_back(NodeEntry{&v, k});
-        }
-        std::reverse(stack.begin(), stack.end());
+        pmr::vector<NodeEntry> stack(mem);
+        auto push_sorted_children = [&](const auto& children_map) {
+            usize start_idx = stack.size();
+            for (const auto& [k, v] : children_map) {
+                stack.push_back(NodeEntry{&v, k});
+            }
+            // 按降序排列使 pop_back() 时按字典序输出
+            std::sort(stack.begin() + start_idx, stack.end(), [](const NodeEntry& a, const NodeEntry& b) {
+                return a.name > b.name;
+            });
+        };
+        push_sorted_children(router.root.children);
 
-        alib6::storage::MonoBitSet bits(64, mem);
-        int depth = 0;
+        pmr::vector<bool> is_last_at_depth(16, false, mem);
+        usize depth = 0;
 
         while (!stack.empty()) {
             auto current = stack.back();
             stack.pop_back();
 
             if (current.node == nullptr) {
-                --depth;
+                if (depth > 0) --depth;
                 continue;
             }
 
             // 输出前缀缩进
-            for (int i = 0; i < depth - 1; ++i) {
-                buf.append(bits.get(i + 1) ? STEP : BAR);
+            for (usize i = 0; i + 1 < depth; ++i) {
+                buf.append(is_last_at_depth[i + 1] ? STEP : BAR);
             }
 
-            bits.ensure(depth + 1);
+            if (depth + 1 >= is_last_at_depth.size()) {
+                is_last_at_depth.resize(depth + 8, false);
+            }
             if (depth >= 1) {
                 if (stack.empty() || stack.back().node == nullptr) {
                     buf.append(ELB);
-                    bits.set(depth);
+                    is_last_at_depth[depth] = true;
                 } else {
                     buf.append(TEE);
-                    bits.reset(depth);
+                    is_last_at_depth[depth] = false;
                 }
             }
 
             // 输出节点名称
             if (current.node->rule == RouterNode::MatchRule::Any) {
-                std::format_to(std::back_inserter(buf), "{{{}}}\n", current.name);
+                std::format_to(std::back_inserter(buf), "{}{{{}}}{}\n", c_yellow, current.name, c_reset);
             } else {
-                std::format_to(std::back_inserter(buf), "{}\n", current.name);
+                std::format_to(std::back_inserter(buf), "{}{}{}\n", c_cyan, current.name, c_reset);
             }
 
             if (!current.node->children.empty()) {
                 stack.push_back(NodeEntry{nullptr, ""});
-                usize start_idx = stack.size();
-                for (const auto& [k, v] : current.node->children) {
-                    stack.push_back(NodeEntry{&v, k});
-                }
-                std::reverse(stack.begin() + start_idx, stack.end());
+                push_sorted_children(current.node->children);
                 ++depth;
             }
         }
 
+        auto format_names = [&](const auto& item, pmr::string& out) {
+            out.clear();
+            if (!item.short_name.empty()) {
+                out.append(item.short_name);
+                if (!item.long_name.empty()) out.append(", ");
+            }
+            if (!item.long_name.empty()) {
+                out.append(item.long_name);
+            }
+            if (out.empty()) out.assign(item.name);
+        };
+
+        pmr::string names(mem);
+        pmr::string def_str(mem);
+
         // 2. 输出支持的选项列表
         if (!registered_options.empty()) {
-            buf.append("\nSupported options:\n");
+            std::format_to(std::back_inserter(buf), "\n{}Supported options:{}\n", c_green, c_reset);
             usize max_len = 0;
             for (const auto& opt : registered_options) {
-                usize len = opt.name.size();
-                if (!opt.short_name.empty()) len += opt.short_name.size() + 2;
-                if (!opt.long_name.empty()) len += opt.long_name.size() + 2;
-                if (len > max_len) max_len = len;
+                format_names(opt, names);
+                if (names.size() > max_len) max_len = names.size();
             }
             max_len += 2;
 
             for (const auto& opt : registered_options) {
-                std::string names;
-                if (!opt.short_name.empty()) {
-                    names += opt.short_name;
-                    names += ", ";
-                }
-                if (!opt.long_name.empty()) {
-                    names += opt.long_name;
-                    if (names.size() > opt.long_name.size() + 2) names += " ";
-                }
-                if (names.empty()) names = opt.name;
-
-                std::string def_str;
+                format_names(opt, names);
+                def_str.clear();
                 if (!opt.default_val.empty()) {
-                    def_str = std::format("[default: {}]", opt.default_val);
+                    std::format_to(std::back_inserter(def_str), "[default: {}]", opt.default_val);
                 }
 
                 std::format_to(
                     std::back_inserter(buf),
-                    "  {:<{}} {:<16} {}\n",
-                    names, max_len,
+                    "  {}{:<{}}{} {:<16} {}\n",
+                    c_cyan, names, max_len, c_reset,
                     def_str,
                     opt.description
                 );
@@ -443,31 +461,20 @@ namespace {
 
         // 3. 输出支持的开关列表
         if (!registered_toggles.empty()) {
-            buf.append("\nSupported toggles:\n");
+            std::format_to(std::back_inserter(buf), "\n{}Supported toggles:{}\n", c_green, c_reset);
             usize max_len = 0;
             for (const auto& tog : registered_toggles) {
-                usize len = tog.name.size();
-                if (!tog.short_name.empty()) len += tog.short_name.size() + 2;
-                if (!tog.long_name.empty()) len += tog.long_name.size() + 2;
-                if (len > max_len) max_len = len;
+                format_names(tog, names);
+                if (names.size() > max_len) max_len = names.size();
             }
             max_len += 2;
 
             for (const auto& tog : registered_toggles) {
-                std::string names;
-                if (!tog.short_name.empty()) {
-                    names += tog.short_name;
-                    names += ", ";
-                }
-                if (!tog.long_name.empty()) {
-                    names += tog.long_name;
-                }
-                if (names.empty()) names = tog.name;
-
+                format_names(tog, names);
                 std::format_to(
                     std::back_inserter(buf),
-                    "  {:<{}} {}\n",
-                    names, max_len,
+                    "  {}{:<{}}{} {}\n",
+                    c_cyan, names, max_len, c_reset,
                     tog.description
                 );
             }

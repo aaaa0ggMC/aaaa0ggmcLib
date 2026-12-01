@@ -92,6 +92,8 @@ namespace alib5 {
      * 单条错误记录
      */
     struct ErrorRecord {
+        using allocator_type = std::pmr::polymorphic_allocator<std::byte>;
+
         /// @brief 错误信息 / error message
         std::pmr::string message;
         /// @brief 错误代码 / error code
@@ -99,9 +101,28 @@ namespace alib5 {
         /// @brief 源码位置 / source location
         std::source_location location;
 
-        ErrorRecord(std::pmr::string&& message, int64_t code,
+        ErrorRecord(std::pmr::string&& msg, int64_t c,
                     std::source_location loc = std::source_location::current())
-            : message(std::move(message)), code(code), location(loc) {}
+            : message(std::move(msg)), code(c), location(loc) {}
+
+        ErrorRecord(std::pmr::string&& msg, int64_t c,
+                    std::source_location loc, const allocator_type& alloc)
+            : message(std::move(msg), alloc), code(c), location(loc) {}
+
+        ErrorRecord(const std::pmr::string& msg, int64_t c,
+                    std::source_location loc, const allocator_type& alloc)
+            : message(msg, alloc), code(c), location(loc) {}
+
+        ErrorRecord(const ErrorRecord& other, const allocator_type& alloc)
+            : message(other.message, alloc), code(other.code), location(other.location) {}
+
+        ErrorRecord(ErrorRecord&& other, const allocator_type& alloc)
+            : message(std::move(other.message), alloc), code(other.code), location(other.location) {}
+
+        ErrorRecord(const ErrorRecord&) = default;
+        ErrorRecord(ErrorRecord&&) = default;
+        ErrorRecord& operator=(const ErrorRecord&) = default;
+        ErrorRecord& operator=(ErrorRecord&&) = default;
 
         /// @brief 把错误记录写入任意可追加目标 / write the record into any appendable target
         template<class Target>
@@ -123,9 +144,6 @@ namespace alib5 {
      * If it shrinks, mstd::string would deallocate, which leads memory "wasted"
      */
     struct Error {
-    private:
-        std::pmr::memory_resource* res;
-
     public:
         using CodeWithLocation = alib5::CodeWithLocation;
 
@@ -135,10 +153,24 @@ namespace alib5 {
         size_t cursor { 0 };
 
         explicit Error(std::pmr::memory_resource* mem = ALIB5_DEFAULT_MEMORY_RESOURCE)
-            : messages(mem), res(mem) {}
+            : messages(mem) {}
+
+        Error(const Error& other, std::pmr::memory_resource* mem = ALIB5_DEFAULT_MEMORY_RESOURCE)
+            : messages(other.messages, mem), cursor(other.cursor) {}
+
+        Error(Error&& other) noexcept = default;
+        Error(Error&& other, std::pmr::memory_resource* mem)
+            : messages(std::move(other.messages), mem), cursor(other.cursor) {
+            other.cursor = 0;
+        }
+
+        Error& operator=(const Error&) = default;
+        Error& operator=(Error&&) = default;
 
         /// @brief 获取分配器 / return the backing memory resource
-        [[nodiscard]] std::pmr::memory_resource* get_allocator() const noexcept { return res; }
+        [[nodiscard]] std::pmr::memory_resource* get_allocator() const noexcept {
+            return messages.get_allocator().resource();
+        }
 
         /// @brief 清除目前的错误信息 / drop the currently visible errors
         void clear() noexcept { cursor = 0; }
@@ -234,9 +266,9 @@ namespace alib5 {
         /// @brief 无宿主时按策略抛出错误 / raise the error when there is no host Error
         inline void __invoke_error(std::string_view str, CodeWithLocation cc) {
 #if defined(ALIB5_FLAG_ERROR_EXCEPTION)
-            throw std::runtime_error(std::string(str));
+            throw std::runtime_error(std::format("{} [Code {} at {}:{}]", str, cc.code, cc.location.file_name(), cc.location.line()));
 #elif defined(ALIB5_FLAG_ERROR_PANIC)
-            vpanicf("{}\nCode: {}", cc.location, str, cc.code);
+            alib5::VPanicf("{}\nCode: {}", cc.location, str, cc.code);
 #else
             // 啥也不干
             (void)str;
@@ -304,9 +336,10 @@ namespace alib5 {
             } else if constexpr(std::is_arithmetic_v<T>) {
                 T val = T();
                 auto result = std::from_chars(v.data(), v.data() + v.size(), val);
-                if(result.ec != std::errc()) {
+                if(result.ec != std::errc() || result.ptr != v.data() + v.size()) {
+                    const auto ec = (result.ec != std::errc()) ? result.ec : std::errc::invalid_argument;
                     err.report(CodeWithLocation(), "Failed to parse number from '{}': {}",
-                               v, std::make_error_code(result.ec).message());
+                               v, std::make_error_code(ec).message());
                 }
                 return val;
             } else if constexpr(Cast<std::string_view, T>) {

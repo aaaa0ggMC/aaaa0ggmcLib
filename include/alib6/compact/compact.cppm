@@ -1,7 +1,7 @@
 /**
  * @file compact.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 一些便民设施
+ * @brief High-level convenience utilities aggregating config loading helpers / 高层便民设施聚合导出模块 (alib6.compact)
  * @version 6.0
  * @date 2026-10-14
  * 

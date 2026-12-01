@@ -1,7 +1,7 @@
 /**
  * @file co.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief alib6 协程与并发同步子系统聚合导出模块 (alib6.co)
+ * @brief Aggregate module exporting the alib6.co coroutine and synchronization subsystem / alib6 协程与并发同步子系统聚合导出模块 (alib6.co)
  * @version 6.0
  * @date 2026-08-26
  * 

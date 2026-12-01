@@ -1,7 +1,7 @@
 /**
  * @file json.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief RapidJSON SAX 解析器与格式化转储实现 (alib6.data)
+ * @brief Implementation of RapidJSON PMR SAX parser and iterative JSON serializer / RapidJSON SAX 解析器与格式化转储实现 (alib6.data)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -13,6 +13,7 @@ module;
 #include <rapidjson/rapidjson.h>
 #include <rapidjson/reader.h>
 #include <cmath>
+#include <cstring>
 
 module alib6.data;
 import std;
@@ -146,14 +147,58 @@ pmr::string json_escape(std::string_view in, bool ensure_ascii, pmr::memory_reso
         }
     };
 
+    struct PmrRapidJsonDeleterAllocator {
+        static constexpr bool kNeedFree = true;
+        pmr::memory_resource* mem;
+
+        explicit PmrRapidJsonDeleterAllocator(pmr::memory_resource* m = pmr::get_default_resource()) noexcept
+            : mem(m ? m : pmr::get_default_resource()) {}
+
+        struct Header {
+            pmr::memory_resource* mem;
+            std::size_t size;
+        };
+
+        void* Malloc(std::size_t size) {
+            if (size == 0) size = 1;
+            const std::size_t hdr_bytes = (sizeof(Header) + alignof(std::max_align_t) - 1) & ~(alignof(std::max_align_t) - 1);
+            char* raw = static_cast<char*>(mem->allocate(size + hdr_bytes, alignof(std::max_align_t)));
+            auto* hdr = reinterpret_cast<Header*>(raw);
+            hdr->mem = mem;
+            hdr->size = size + hdr_bytes;
+            return raw + hdr_bytes;
+        }
+
+        void* Realloc(void* orig_ptr, std::size_t orig_size, std::size_t new_size) {
+            if (!orig_ptr) return Malloc(new_size);
+            if (new_size == 0) { Free(orig_ptr); return nullptr; }
+            const std::size_t hdr_bytes = (sizeof(Header) + alignof(std::max_align_t) - 1) & ~(alignof(std::max_align_t) - 1);
+            auto* hdr = reinterpret_cast<Header*>(static_cast<char*>(orig_ptr) - hdr_bytes);
+            std::size_t copy_sz = orig_size ? orig_size : (hdr->size - hdr_bytes);
+            void* next = Malloc(new_size);
+            std::memcpy(next, orig_ptr, std::min(copy_sz, new_size));
+            Free(orig_ptr);
+            return next;
+        }
+
+        static void Free(void* ptr) {
+            if (!ptr) return;
+            const std::size_t hdr_bytes = (sizeof(Header) + alignof(std::max_align_t) - 1) & ~(alignof(std::max_align_t) - 1);
+            char* raw = static_cast<char*>(ptr) - hdr_bytes;
+            auto* hdr = reinterpret_cast<Header*>(raw);
+            hdr->mem->deallocate(raw, hdr->size, alignof(std::max_align_t));
+        }
+    };
+
     bool JSON::parse(std::string_view v, AData& root) {
         root.set_null();
         using namespace rapidjson;
 
+        PmrRapidJsonDeleterAllocator pmr_base(root.get_allocator());
         char local_buffer[16 * 1024];
-        MemoryPoolAllocator<> stack_alloc(local_buffer, sizeof(local_buffer));
+        MemoryPoolAllocator<PmrRapidJsonDeleterAllocator> stack_alloc(local_buffer, sizeof(local_buffer), 16 * 1024, &pmr_base);
 
-        GenericReader<UTF8<>, UTF8<>, MemoryPoolAllocator<>> reader(&stack_alloc);
+        GenericReader<UTF8<>, UTF8<>, MemoryPoolAllocator<PmrRapidJsonDeleterAllocator>> reader(&stack_alloc);
         MemoryStream ss(v.data(), v.size());
         ADataHandler handler(root);
 
@@ -264,7 +309,7 @@ pmr::string json_escape(std::string_view in, bool ensure_ascii, pmr::memory_reso
             if (current.name) {
                 fn("\"", p);
                 {
-                    auto key_escaped = json_escape(*current.name, cfg.ensure_ascii);
+                    auto key_escaped = json_escape(*current.name, cfg.ensure_ascii, root.get_allocator());
                     fn(key_escaped, p);
                 }
                 if (cfg.compact_spaces) fn("\":", p);
@@ -287,14 +332,15 @@ pmr::string json_escape(std::string_view in, bool ensure_ascii, pmr::memory_reso
                     }
 
                     if (cfg.float_precision >= 0 && v.get_type() == Value::FLOATING) {
-                        std::string double_str = std::format("{:.{}f}", v.to<double>(), cfg.float_precision);
+                        pmr::string double_str(root.get_allocator());
+                        std::format_to(std::back_inserter(double_str), "{:.{}f}", v.to<double>(), cfg.float_precision);
                         fn(double_str, p);
                     } else {
-                        fn(v.to<std::string>(), p);
+                        fn(v.to<std::string_view>(), p);
                     }
                 } else {
                     fn("\"", p);
-                    auto escaped = json_escape(v.to<std::string_view>(), cfg.ensure_ascii);
+                    auto escaped = json_escape(v.to<std::string_view>(), cfg.ensure_ascii, root.get_allocator());
                     fn(escaped, p);
                     fn("\"", p);
                 }
@@ -344,7 +390,7 @@ pmr::string json_escape(std::string_view in, bool ensure_ascii, pmr::memory_reso
                     }
 
                     std::sort(frames.begin(), frames.end(), [this](const ObjFrame& a, const ObjFrame& b) {
-                        return !cfg.sort_object(a.name, b.name);
+                        return cfg.sort_object(b.name, a.name);
                     });
 
                     usize index = frames.size();

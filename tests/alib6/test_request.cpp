@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "pmr_tracker.h"
 #include <string>
+#include <thread>
 #include <vector>
 
 import alib6;
@@ -52,6 +53,28 @@ TEST(RequestTest, MultiTypeBatchStealingAndProcessing) {
 
         // 再次处理应返回 0
         EXPECT_EQ(mgr.process_batch(ctx), 0);
+    }
+
+    EXPECT_FALSE(tracker.has_leak());
+    EXPECT_EQ(tracker.live_bytes(), 0);
+}
+
+TEST(RequestTest, ConcurrentConsumerStopsCleanly) {
+    alib6::test::CountingMemoryResource tracker;
+
+    {
+        alib6::RequestManager<MyContext, AddReq, LogReq> mgr(&tracker);
+        MyContext ctx;
+        std::jthread worker([&] {
+            mgr.handle_request(ctx);
+        });
+
+        for (int i = 1; i <= 10; ++i) {
+            mgr.push_request<AddReq>(i);
+        }
+        mgr.stop();
+        worker.join();
+        EXPECT_EQ(ctx.sum, 55);
     }
 
     EXPECT_FALSE(tracker.has_leak());

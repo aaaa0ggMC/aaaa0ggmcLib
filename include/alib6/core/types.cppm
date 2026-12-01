@@ -1,7 +1,7 @@
 /**
  * @file types.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 严格定长的基本数值与系统类型别名
+ * @brief Fixed-width integer, floating-point, and byte type aliases with static size checks / 严格定长数值与系统类型别名
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -34,8 +34,8 @@ export namespace alib6 {
 
     // 128 位整数支持 (128-bit Integers, GCC/Clang 扩展)
 #if defined(__SIZEOF_INT128__)
-    using i128  = __int128_t;
-    using u128  = __uint128_t;
+    __extension__ using i128  = __int128_t;
+    __extension__ using u128  = __uint128_t;
 #endif
 
     // 定长浮点类型 (Fixed-width Floating Point Types, C++23/C++26 <stdfloat>)
@@ -97,7 +97,7 @@ export namespace alib6 {
 #if defined(__STDCPP_BFLOAT16_T__)
     static_assert(sizeof(bf16) == 2, "bf16 must be 2 bytes");
 #endif
-#if defined(f128) || defined(__STDCPP_FLOAT128_T__) || defined(__SIZEOF_FLOAT128__)
+#if defined(__STDCPP_FLOAT128_T__) || defined(__SIZEOF_FLOAT128__) || (defined(__GNUC__) && defined(__x86_64__))
     static_assert(sizeof(f128) == 16, "f128 must be 16 bytes");
 #endif
 #endif

@@ -25,8 +25,6 @@ int main() {
     constexpr int warm_up = 10000;
     constexpr int runs = 250000;
 
-    std::pmr::synchronized_pool_resource pool6;
-
     // ==========================================================================================
     // 场景 A: 纯 Raw PMR 消息入队 (push_message_pmr，不包含 operator<< 流式拼接与格式化)
     // ==========================================================================================
@@ -55,19 +53,19 @@ int main() {
 
         // alib6
         alib6::log::LoggerConfig cfg6{.consumer_count = 1};
-        alib6::log::Logger logger6(cfg6, &pool6);
+        alib6::log::Logger logger6(cfg6);
         logger6.append_mod<Alib6NullTarget>("null");
         alib6::log::LogMsgConfig mcfg6;
 
         for (int i = 0; i < warm_up; ++i) {
-            std::pmr::string s("Worker 100 status: true", &pool6);
+            std::pmr::string s("Worker 100 status: true", logger6.get_allocator());
             logger6.push_message_pmr(0, "A6", std::move(s), mcfg6);
         }
         logger6.flush();
 
         auto t0_6 = std::chrono::high_resolution_clock::now();
         for (int i = 0; i < runs; ++i) {
-            std::pmr::string s("Worker 100 status: true", &pool6);
+            std::pmr::string s("Worker 100 status: true", logger6.get_allocator());
             logger6.push_message_pmr(0, "A6", std::move(s), mcfg6);
         }
         auto t1_6 = std::chrono::high_resolution_clock::now();
@@ -104,7 +102,7 @@ int main() {
         double ms5 = std::chrono::duration<double, std::milli>(t1_5 - t0_5).count();
 
         alib6::log::LoggerConfig cfg6{.consumer_count = 1};
-        alib6::log::Logger logger6(cfg6, &pool6);
+        alib6::log::Logger logger6(cfg6);
         logger6.append_mod<Alib6NullTarget>("null");
         alib6::log::LogFactory lg6(logger6, "A6");
 
@@ -151,7 +149,7 @@ int main() {
         double ms5 = std::chrono::duration<double, std::milli>(t1_5 - t0_5).count();
 
         alib6::log::LoggerConfig cfg6{.consumer_count = 1};
-        alib6::log::Logger logger6(cfg6, &pool6);
+        alib6::log::Logger logger6(cfg6);
         logger6.append_mod<Alib6NullTarget>("null");
         alib6::log::LogFactory lg6(logger6, "A6");
 
@@ -192,7 +190,7 @@ int main() {
         double ms5 = std::chrono::duration<double, std::milli>(t1_5 - t0_5).count();
 
         alib6::log::LoggerConfig cfg6{.consumer_count = 0};
-        alib6::log::Logger logger6(cfg6, &pool6);
+        alib6::log::Logger logger6(cfg6);
         logger6.append_mod<Alib6NullTarget>("null");
         alib6::log::LogFactory lg6(logger6, "A6Sync");
 

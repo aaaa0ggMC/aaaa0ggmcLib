@@ -1,7 +1,7 @@
 /**
  * @file base.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 算法基础组件：带位置追踪的迭代器、比较器与注入器包装器、概念 (alib6.algo:base)
+ * @brief Algorithm foundations: position-tracking InjectPosIterator, comparator/swap-hook wrappers, and iterator concepts / 算法基础组件 (alib6.algo:base)
  * @version 6.0
  * @date 2026-08-26
  * 

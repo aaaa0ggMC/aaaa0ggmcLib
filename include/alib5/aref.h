@@ -2,7 +2,7 @@
  * @file aref.h
  * @brief Non-dangling indexed references into containers with single and multi-level access. / 不悬垂的容器索引引用，支持单层与多层访问。
  * @author aaaa0ggmc
- * @date 2026/10/26
+ * @date 2026/12/01
  * @version 5.5
  * @copyright Copyright(c) 2026
  *
@@ -231,65 +231,67 @@ namespace alib5{
             return get()(std::forward<Args>(args)...);
         }
 
-        /// @brief Generate forwarding operators for arithmetic, assignment, and comparison.
-        ///
-        /// @par Original Comment:
-        /// 尝试调用引用的赋值
-        #define ALIB5_DEFINE_OP(op) \
+        // ==================== 赋值、算术与比较操作符穿透 ====================
+        template<class U>
+        inline decltype(auto) operator=(U&& val)
+            requires (!std::same_as<std::remove_cvref_t<U>, RefWrapper> &&
+                      requires { get() = std::forward<U>(val); })
+        {
+            return get() = std::forward<U>(val);
+        }
+
+        #define ALIB5_DEFINE_REF_CONST_OP(op) \
             template<class U> \
-            inline auto operator op(U&& val) const \
-                requires requires { get() op std::forward<U>(val); } \
-            { \
+                requires (!std::same_as<std::remove_cvref_t<U>, RefWrapper> && \
+                          requires(const RefWrapper& self, U&& v) { self.get() op std::forward<U>(v); }) \
+            inline auto operator op(U&& val) const { \
                 return get() op std::forward<U>(val); \
-            } \
+            }
+
+        #define ALIB5_DEFINE_REF_MUT_OP(op) \
             template<class U> \
-            inline auto operator op(U&& val) \
+            inline decltype(auto) operator op(U&& val) \
                 requires requires { get() op std::forward<U>(val); } \
             { \
                 return get() op std::forward<U>(val); \
             }
 
-        ALIB5_DEFINE_OP(==);
-        ALIB5_DEFINE_OP(<=>);
-        ALIB5_DEFINE_OP(!=);
-        ALIB5_DEFINE_OP(<);
-        ALIB5_DEFINE_OP(<=);
-        ALIB5_DEFINE_OP(>);
-        ALIB5_DEFINE_OP(>=);
+        ALIB5_DEFINE_REF_CONST_OP(==);
+        ALIB5_DEFINE_REF_CONST_OP(<=>);
 
-        ALIB5_DEFINE_OP(=);
-        ALIB5_DEFINE_OP(+=);
-        ALIB5_DEFINE_OP(-=);
-        ALIB5_DEFINE_OP(*=);
-        ALIB5_DEFINE_OP(/=);
-        ALIB5_DEFINE_OP(%=);
-        ALIB5_DEFINE_OP(&=);
-        ALIB5_DEFINE_OP(|=);
-        ALIB5_DEFINE_OP(^=);
-        ALIB5_DEFINE_OP(<<=);
-        ALIB5_DEFINE_OP(>>=);
+        ALIB5_DEFINE_REF_MUT_OP(+=);
+        ALIB5_DEFINE_REF_MUT_OP(-=);
+        ALIB5_DEFINE_REF_MUT_OP(*=);
+        ALIB5_DEFINE_REF_MUT_OP(/=);
+        ALIB5_DEFINE_REF_MUT_OP(%=);
+        ALIB5_DEFINE_REF_MUT_OP(&=);
+        ALIB5_DEFINE_REF_MUT_OP(|=);
+        ALIB5_DEFINE_REF_MUT_OP(^=);
+        ALIB5_DEFINE_REF_MUT_OP(<<=);
+        ALIB5_DEFINE_REF_MUT_OP(>>=);
 
-        ALIB5_DEFINE_OP(+);
-        ALIB5_DEFINE_OP(-);
-        ALIB5_DEFINE_OP(*);
-        ALIB5_DEFINE_OP(/);
-        ALIB5_DEFINE_OP(%);
+        ALIB5_DEFINE_REF_CONST_OP(+);
+        ALIB5_DEFINE_REF_CONST_OP(-);
+        ALIB5_DEFINE_REF_CONST_OP(*);
+        ALIB5_DEFINE_REF_CONST_OP(/);
+        ALIB5_DEFINE_REF_CONST_OP(%);
 
-        ALIB5_DEFINE_OP(&);
-        ALIB5_DEFINE_OP(|);
-        ALIB5_DEFINE_OP(^);
-        ALIB5_DEFINE_OP(<<);
-        ALIB5_DEFINE_OP(>>);
+        ALIB5_DEFINE_REF_CONST_OP(&);
+        ALIB5_DEFINE_REF_CONST_OP(|);
+        ALIB5_DEFINE_REF_CONST_OP(^);
+        ALIB5_DEFINE_REF_CONST_OP(<<);
+        ALIB5_DEFINE_REF_CONST_OP(>>);
 
-        #undef ALIB5_DEFINE_OP
+        #undef ALIB5_DEFINE_REF_CONST_OP
+        #undef ALIB5_DEFINE_REF_MUT_OP
         /// @brief Pre-increment the referenced value.
-        inline auto operator++()    requires requires { ++get(); } { return ++get(); }
+        inline decltype(auto) operator++()    requires requires { ++get(); } { return ++get(); }
         /// @brief Post-increment the referenced value.
-        inline auto operator++(int) requires requires { get()++; } { return get()++; }
+        inline auto           operator++(int) requires requires { get()++; } { return get()++; }
         /// @brief Pre-decrement the referenced value.
-        inline auto operator--()    requires requires { --get(); } { return --get(); }
+        inline decltype(auto) operator--()    requires requires { --get(); } { return --get(); }
         /// @brief Post-decrement the referenced value.
-        inline auto operator--(int) requires requires { get()--; } { return get()--; }
+        inline auto           operator--(int) requires requires { get()--; } { return get()--; }
 
         /// @brief 写入日志目标 / write into a log-like target
         template<class Target>
@@ -476,7 +478,7 @@ namespace alib5{
         /// @brief 返回替换最内层索引的新引用对象 / copy with a new innermost index
         [[nodiscard]] inline auto with_index(size_t index) const {
             MultiRefWrapper<Cont,N> ret(*this);
-            ret.indices[N-1] = index;
+            ret.set_index(index);
             return ret;
         }
 
@@ -504,8 +506,14 @@ namespace alib5{
 
         /// @brief 设置最内层索引（带越界校验） / set innermost index
         inline MultiRefWrapper& set_index(size_t new_index) {
+            const size_t old = indices[N-1];
             indices[N-1] = new_index;
-            (void)get(); // 触发越界断言校验
+            try {
+                (void)get(); // 触发越界断言校验
+            } catch (...) {
+                indices[N-1] = old;
+                throw;
+            }
             return *this;
         }
 

@@ -1,7 +1,7 @@
 /**
  * @file quick.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 快速排序与分区策略 (alib6.algo:sort.quick)
+ * @brief Iterative quicksort with pluggable partition policies (Lomuto, Hoare, Median-of-Three) / 快速排序与分区策略 (alib6.algo:sort.quick)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -20,9 +20,11 @@ import :base;
 
 export namespace alib6::algo {
 
+    /// @brief Lomuto partition scheme using last element as pivot / Lomuto 分区策略（以区间末尾为基准）
     struct PartitionLomuto {
         template<IsRandomAccessIterator IterType, class CompareFn, class InjectFn, class Node> 
         static void partition(IterType low, IterType high, CompareFn& compare, bool reverse, InjectFn& inject, std::vector<Node>& nodes, IterType begin, IterType end) {
+            if (low >= high) return;
             IterType i = low;
 
             for (IterType cur = low; cur < high; ++cur) {
@@ -46,9 +48,11 @@ export namespace alib6::algo {
         }
     };
 
+    /// @brief Hoare two-pointer partition scheme using middle element as pivot / Hoare 双指针分区策略（以区间中点为基准）
     struct PartitionHoare {
         template<IsRandomAccessIterator IterType, class CompareFn, class InjectFn, class Node>
         static void partition(IterType low, IterType high, CompareFn& compare, bool reverse, InjectFn& inject, std::vector<Node>& nodes, IterType begin, IterType end) {
+            if (low >= high) return;
             IterType pivot = (low + (high - low) / 2);
 
             IterType l = low;
@@ -83,9 +87,11 @@ export namespace alib6::algo {
         }
     };
 
+    /// @brief Median-of-three pivot selection followed by Hoare partition / 三数取中基准选择结合 Hoare 分区策略
     struct PartitionMedianThree {
         template<IsRandomAccessIterator IterType, class CompareFn, class InjectFn, class Node>
         static void partition(IterType low, IterType high, CompareFn& compare, bool reverse, InjectFn& inject, std::vector<Node>& nodes, IterType begin, IterType end) {
+            if (low >= high) return;
             IterType pivot = (low + (high - low) / 2);
 
             bool c1 = compare(*low, *pivot, reverse);
@@ -105,6 +111,10 @@ export namespace alib6::algo {
         }
     };
 
+    /**
+     * @brief Iterative quicksort on `[i_begin, i_end)` using an explicit stack and `PartitionMethod` / 使用显式栈与可插拔分区策略的迭代式快速排序
+     * @tparam PartitionMethod Partition policy (`PartitionMedianThree`, `PartitionHoare`, `PartitionLomuto`) / 分区策略类型
+     */
     template<
         class PartitionMethod = PartitionMedianThree,
         IsRandomAccessIterator IterType,
@@ -118,7 +128,7 @@ export namespace alib6::algo {
         auto begin = make_inject_iterator(i_begin, i_inject, 0);
         auto end = make_inject_iterator(i_end, i_inject, std::distance(i_begin, i_end));
 
-        if (begin == end) return;
+        if (std::distance(begin, end) <= 1) return;
     
         struct Node {
             decltype(begin) low;

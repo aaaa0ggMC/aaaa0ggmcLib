@@ -1,7 +1,7 @@
 /**
  * @file odd_even.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 奇偶排序 (alib6.algo:sort.odd_even)
+ * @brief Odd-even transposition sort / 奇偶排序 (alib6.algo:sort.odd_even)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -19,6 +19,9 @@ import :base;
 
 export namespace alib6::algo {
 
+    /**
+     * @brief Sort `[i_begin, i_end)` using odd-even transposition sort / 使用奇偶排序对 `[i_begin, i_end)` 排序
+     */
     template<
         IsRandomAccessIterator IterType,
         IsCompareFn<typename std::iterator_traits<IterType>::value_type> CompareFn,

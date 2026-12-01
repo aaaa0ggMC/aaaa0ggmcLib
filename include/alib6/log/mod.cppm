@@ -1,7 +1,7 @@
 /**
  * @file mod.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 日志管道模块基础接口 (输出目标 LogTarget 与过滤器 LogFilter 抽象基类及组合器)
+ * @brief Abstract logging pipeline interfaces (LogTarget, LogFilter) and composite groups / 日志管道模块基础接口 (alib6.log:mod)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -54,10 +54,7 @@ export namespace alib6::log {
          */
         virtual void close() {}
 
-        virtual ~LogTarget() {
-            flush();
-            close();
-        }
+        virtual ~LogTarget() = default;
     };
 
     /**
@@ -96,9 +93,7 @@ export namespace alib6::log {
 
         virtual void close() {}
 
-        virtual ~LogFilter() {
-            close();
-        }
+        virtual ~LogFilter() = default;
     };
 
     template<class T>

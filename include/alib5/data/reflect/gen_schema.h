@@ -19,12 +19,13 @@
 namespace alib5::detail {
     
     /**
-     * @brief Generates an AData schema representation for a given type.
+     * @brief Generates an AData schema representation for a given type. / 为给定 C++ 类型生成 AData Schema 描述树。
      * 
-     * @tparam T Type to generate the schema for.
-     * @tparam N Number of annotations.
-     * @tparam annotations Compile-time array of meta annotations.
-     * @return AData The generated schema object.
+     * @tparam T Type to generate the schema for. / 目标类型。
+     * @tparam N Number of annotations. / 注解数量。
+     * @tparam annotations Compile-time array of meta annotations. / 编译期注解数组。
+     * @param res Memory resource used to allocate the generated schema tree. / 生成 Schema 树使用的 PMR 内存资源。
+     * @return dadata_t The generated schema object. / 生成的 Schema 描述对象。
      */
     template<class T, size_t N = 0, std::array<std::meta::info, N> annotations = {}>
     dadata_t _generate_schema(std::pmr::memory_resource * res = ALIB5_DEFAULT_MEMORY_RESOURCE);
@@ -40,7 +41,7 @@ namespace alib5::detail {
 
         dadata_t root(res);
 
-        bool add_constaint = true;
+        bool add_constraint = true;
         // 对象型(类)节点没有 node[0] 规则串, 成员级约束只能追加到 [ALIB5_OBJ] magic key 上
         bool obj_restraint = false;
         // TUPLE 形态标记: root[1] 已被"第 0 个元素的子 schema"占用,
@@ -66,11 +67,11 @@ namespace alib5::detail {
         } else if constexpr(std::is_same_v<std::decay_t<T>, bool>) {
             root[0] = "TYPE BOOL";
         } else if constexpr(detail::is_optional_v<decayed_T>) {
-            // alib6 parity: optional 的 schema 就是内部类型的 schema 再加 " OPTIONAL"。
-            // 之前这里没有分支，std::optional 会掉进 class 反射，直接照出 libstdc++ 内部成员。
+            // alib6 parity: optional 的 schema 就是内部类型的 schema 再加 " OPTIONAL"，并保留成员注解。
             root = std::move(
-                _generate_schema<typename decayed_T::value_type>(res)
+                _generate_schema<typename decayed_T::value_type, N, annotations>(res)
             );
+            add_constraint = false;
             if(root.is_array()) {
                 // 标量/数组/TUPLE 形态: node[0] 是规则串
                 root[0].value().transform<std::string_view>() += " OPTIONAL";
@@ -91,7 +92,7 @@ namespace alib5::detail {
             // OBJECT（键集合由数据决定），具体值的类型在 from_adata 侧按真实类型反序列化。
             // 对象型节点没有 node[0] 规则串，必须关掉 add_constaint，
             // 否则后续 append_restraints 会用整数下标访问 root[0] 而 panic。
-            add_constaint = false;
+            add_constraint = false;
             obj_restraint = true;
             root[magic_key_for_schema_restr] = "TYPE OBJECT";
         } else if constexpr(detail::is_std_array_v<decayed_T>) {
@@ -150,7 +151,7 @@ namespace alib5::detail {
                 );
             }
         } else if constexpr(std::meta::is_class_type(^^decayed_T)) {
-            add_constaint = false;
+            add_constraint = false;
             obj_restraint = true;
 
             template for(
@@ -191,7 +192,7 @@ namespace alib5::detail {
 #endif
         }
 
-        if(add_constaint || obj_restraint) {
+        if(add_constraint || obj_restraint) {
             // 约束统一走这个 lambda 收集, 目标由节点形态决定:
             // 标量/数组 -> node[0] 规则串; 对象型节点 -> [ALIB5_OBJ] magic key
             auto append_restraints = [&](std::pmr::string & restraint){
@@ -215,7 +216,7 @@ namespace alib5::detail {
                             }
                         } else if constexpr(AnnotationBaseType::attribute_trait == attr::AttributeTraits::SchemaValidate) {
                             restraint += " VALIDATE ";
-                            restraint += value_mapping.validate_function();
+                            restraint += AnnotationBaseType::validate_function();
                         } else if constexpr(AnnotationBaseType::attribute_trait == attr::AttributeTraits::ValidateWithArgs) {
                             restraint += " VALIDATE ";
                             restraint += AnnotationBaseType::validate_function();
@@ -265,12 +266,12 @@ namespace alib5::detail {
                 }
             };
 
-            if(add_constaint) {
+            if(add_constraint) {
                 append_restraints(root[0].value().transform<std::string_view>());
             }else{
                 // 对象型 schema 节点: 约束追加到 magic key 上
                 // (旧实现直接丢弃, 导致结构体成员上的 optional/required 不生效)
-                std::pmr::string extra(ALIB5_DEFAULT_MEMORY_RESOURCE);
+                std::pmr::string extra(res);
                 append_restraints(extra);
                 if(!extra.empty()) {
                     dadata_t & magic = root[magic_key_for_schema_restr];

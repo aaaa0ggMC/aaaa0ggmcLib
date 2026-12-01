@@ -1,7 +1,7 @@
 /**
  * @file concepts.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 常见概念集中定义
+ * @brief Common core C++20/C++26 concepts centralized for alib6 / 核心通用概念集中定义
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -16,11 +16,18 @@ import std;
 
 export namespace alib6 {
 
-    /// 封装 Convertible To 类型可转换概念
+    /**
+     * @brief Concept checking implicit convertibility from T to V / 类型可隐式转换概念
+     * @tparam T Source type / 源类型
+     * @tparam V Target type / 目标类型
+     */
     template<class T, class V> 
     concept Cast = std::convertible_to<T, V>;
 
-    /// 判定是否支持动态扩容并可写入字节的连续字符串容器
+    /**
+     * @brief Concept for contiguous, resizable byte/char buffer containers / 支持动态扩容且可写入字节的连续字符串容器概念
+     * @tparam T Container type supporting data(), resize(), size(), value_type, and contiguous_range / 目标容器类型
+     */
     template<class T> 
     concept CanExtendString = requires(T& t) {
         { t.data() } -> std::convertible_to<char*>;

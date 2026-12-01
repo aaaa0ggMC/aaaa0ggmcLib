@@ -1,7 +1,7 @@
 /**
  * @file plain.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 朴素模式匹配 (alib6.algo:search.plain)
+ * @brief Naive substring/sequence pattern matching / 朴素模式匹配 (alib6.algo:search.plain)
  * @version 6.0
  * @date 2026-08-26
  * 

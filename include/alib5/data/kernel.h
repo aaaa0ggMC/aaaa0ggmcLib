@@ -1,14 +1,14 @@
 /**
- * @file adata_kernel.h
+ * @file kernel.h
  * @brief Core Data Structures for ALib5 / ALib5 核心数据结构
  *
  * @details
  * English: This file contains the core dynamic data structures for ALib5, including dynamic value types 
- * and tree-like generic data nodes (similar to JSON). It provides memory-resource-aware classes (`std::pmr`) 
- * for building, traversing, modifying, merging, and diffing data trees.
+ * (`CacheValue`, `ConstableValue`) and tree-like generic data nodes (`BasicAData` / `AData`). It provides
+ * memory-resource-aware classes (`std::pmr`) for building, traversing, modifying, merging, and diffing data trees.
  * 
- * Chinese: 本文件包含 ALib5 的核心动态数据结构，包括动态值类型和树状通用数据节点（类似 JSON）。
- * 它提供了基于内存资源 (`std::pmr`) 的类，用于构建、遍历、修改、合并和对比数据树。
+ * Chinese: 本文件包含 ALib5 的核心动态数据结构，包括动态值类型（`CacheValue`、`ConstableValue`）和树状通用数据节点
+ * （`BasicAData` / `AData`）。它提供了基于 PMR 内存资源 (`std::pmr`) 的类，用于构建、遍历、修改、合并和对比数据树。
  */
 
 #ifndef ALIB5_ADATA_KERNEL
@@ -189,6 +189,15 @@ namespace alib5 {
          */
         void sync_to_string() const;
 
+        void copy_scalar_from(const CacheValue& other) noexcept {
+            switch (other.type) {
+                case INT: integer = other.integer; break;
+                case FLOATING: floating = other.floating; break;
+                case BOOL: boolean = other.boolean; break;
+                default: integer = 0; break;
+            }
+        }
+
     public:
         /**
          * @brief Default constructor.
@@ -208,6 +217,7 @@ namespace alib5 {
         CacheValue(T&& d, std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE) : data(__a) {
             type = STRING;
             data_dirt = true;
+            integer = 0;
             transform<std::decay_t<T>>() = std::forward<T>(d);
         }
 
@@ -224,21 +234,25 @@ namespace alib5 {
 
         CacheValue(const CacheValue& other, std::pmr::memory_resource* a = ALIB5_DEFAULT_MEMORY_RESOURCE) 
         : data(other.data, a), data_dirt(other.data_dirt), type(other.type) {
-            this->integer = other.integer; 
+            copy_scalar_from(other);
         }
 
         CacheValue(CacheValue&& other) ALIB5_NOEXCEPT
-        : data(std::move(other.data)), data_dirt(other.data_dirt), type(other.type), integer(other.integer) {
+        : data(std::move(other.data)), data_dirt(other.data_dirt), type(other.type) {
+            copy_scalar_from(other);
             other.data_dirt = false;
             other.type = STRING;
+            other.integer = 0;
             other.data.clear();
         }
 
         CacheValue(CacheValue&& other, std::pmr::memory_resource* a) 
         : data(std::move(other.data), a), data_dirt(other.data_dirt), type(other.type) {
-            this->integer = other.integer;
+            copy_scalar_from(other);
             if(a == other.data.get_allocator()) {
-                other.data_dirt = true;
+                other.data_dirt = false;
+                other.type = STRING;
+                other.integer = 0;
                 other.data.clear();
             }
         }
@@ -248,7 +262,7 @@ namespace alib5 {
             data = other.data; 
             data_dirt = other.data_dirt;
             type = other.type;
-            integer = other.integer;
+            copy_scalar_from(other);
             return *this;
         }
 
@@ -257,7 +271,7 @@ namespace alib5 {
             data = std::move(other.data);
             data_dirt = other.data_dirt;
             type = other.type;
-            integer = other.integer;
+            copy_scalar_from(other);
             return *this;
         }
 
@@ -337,10 +351,11 @@ namespace alib5 {
     };
 
     /**
-     * @brief Value policy whose const operations never mutate object state.
+     * @brief Value policy whose const operations never mutate object state. / const 操作绝不修改对象状态的动态值策略。
      *
-     * Numeric stringify uses a thread-local scratch buffer, so returned string views are short-lived
-     * and may be invalidated by the next stringify call on the same thread.
+     * @note Numeric stringify uses a thread-local scratch buffer, so returned string views are short-lived
+     * and may be invalidated by the next stringify call on the same thread. / 数值转字符串复用线程局部缓冲，返回的 string_view 生命周期短暂，同线程下一次 stringify 会覆盖。
+     * @note PMR & Thread-safety / 内存与线程安全: Bound to injected `std::pmr::memory_resource*`; const reads are race-free across instances, while concurrent read/write on the same instance requires external locking.
      */
     struct ALIB5_API ConstableValue {
         enum Type {
@@ -362,6 +377,15 @@ namespace alib5 {
 
         static std::pmr::string& stringify_buffer();
         std::string_view stringify() const;
+
+        void copy_scalar_from(const ConstableValue& other) noexcept {
+            switch (other.type) {
+                case INT: integer = other.integer; break;
+                case FLOATING: floating = other.floating; break;
+                case BOOL: boolean = other.boolean; break;
+                default: integer = 0; break;
+            }
+        }
 
     public:
         ConstableValue(std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE) : data(__a) {
@@ -386,20 +410,26 @@ namespace alib5 {
 
         ConstableValue(const ConstableValue& other, std::pmr::memory_resource* a = ALIB5_DEFAULT_MEMORY_RESOURCE)
         : data(other.data, a), type(other.type) {
-            this->integer = other.integer;
+            copy_scalar_from(other);
         }
 
         ConstableValue(ConstableValue&& other) ALIB5_NOEXCEPT
-        : data(std::move(other.data)), type(other.type), integer(other.integer) {}
+        : data(std::move(other.data)), type(other.type) {
+            copy_scalar_from(other);
+            other.type = STRING;
+            other.integer = 0;
+        }
 
         ConstableValue(ConstableValue&& other, std::pmr::memory_resource* a)
-        : data(std::move(other.data), a), type(other.type), integer(other.integer) {}
+        : data(std::move(other.data), a), type(other.type) {
+            copy_scalar_from(other);
+        }
 
         ConstableValue& operator=(const ConstableValue& other) {
             if(this == &other) [[unlikely]] return *this;
             data = other.data;
             type = other.type;
-            integer = other.integer;
+            copy_scalar_from(other);
             return *this;
         }
 
@@ -407,36 +437,46 @@ namespace alib5 {
             if(this == &other) [[unlikely]] return *this;
             data = std::move(other.data);
             type = other.type;
-            integer = other.integer;
+            copy_scalar_from(other);
             return *this;
         }
 
+        /// @brief Get the active scalar type tag. / 获取当前存储的标量类型。
         inline Type get_type() const { return type; }
+        /// @brief Return raw internal string buffer view (empty unless type == STRING). / 返回内部字符串缓冲区视图。
         std::string_view raw_view() const { return data; }
 
+        /// @brief Transform underlying type and return a mutable reference. / 转换底层存储类型并返回可写引用。
         template<class T, bool invoke_err = true>
         auto& transform();
 
+        /// @brief Forcibly switch active type tag without clearing existing union bytes. / 强制切换底层类型标记。
         template<class T>
         auto& reconstruct();
 
+        /// @brief Assign a new value of type @p T. / 设置为新值。
         template<class T>
         ConstableValue& set(T&& val);
 
+        /// @brief Assign any supported node value (`IsNodeValue`). / 赋值任意受支持的节点标量类型。
         template<IsNodeValue T>
         inline ConstableValue& operator=(T&& val) {
             set(std::forward<T>(val));
             return *this;
         }
 
+        /// @brief Probe conversion to @p T without mutating state. / 尝试无副作用转换为类型 @p T。
         template<class T>
         auto expect() const;
 
+        /// @brief Convert current value to @p T without mutating state. / 无副作用地将当前值转换为 @p T。
         template<class T>
         auto to() const;
 
+        /// @brief Compare two `ConstableValue` instances under @p strategy. / 按指定策略比较两个 `ConstableValue`。
         static bool equals(const ConstableValue& left, const ConstableValue& right, CompareStrategy strategy = CompareStrategy::Strict);
 
+        /// @brief Compare this value against @p b under @p strategy. / 与另一值按指定策略比较是否相等。
         bool equals(const ConstableValue& b, CompareStrategy strategy = CompareStrategy::Strict) const {
             return equals(*this, b, strategy);
         }
@@ -728,19 +768,24 @@ namespace alib5 {
         }
 
     public:
+        /// @brief Return the PMR memory resource bound to this node. / 返回当前节点绑定的 PMR 内存资源。
         inline std::pmr::memory_resource* get_allocator() const { return allocator; }
 
+        /// @brief Switch node type to @p T (re-creating it with @c allocator) and return a mutable reference. / 将节点类型切换为 @p T 并返回可写引用。
         template<class T> T& set();
+        /// @brief Reset node to `TNull` (`std::monostate`). / 重置为空节点（`TNull`）。
         auto& set_null() { return set<std::monostate>(); }
         // 理论可以使用,但是尽量别用,防止混淆
         auto& _set_object() { return set<Object>(); }
         auto& _set_array() { return set<Array>(); }
         auto& _set_value() { return set<value_type>(); }
 
+        /// @brief Construct a `TNull` node bound to @p __a. / 构造绑定到 @p __a 的空节点。
         explicit BasicAData(std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE) {
             allocator = __a;
         }
 
+        /// @brief Construct a `TValue` node from a scalar or string-like value. / 从标量或类字符串值构造 `TValue` 节点。
         template<IsNodeValue T> 
         requires (!std::is_same_v<std::remove_cvref_t<T>, BasicAData>)
         BasicAData(T&& val, std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE) {
@@ -748,32 +793,39 @@ namespace alib5 {
             this->operator=(std::forward<T>(val));   
         }
 
+        /// @brief Copy constructor preserving @p other's allocator. / 拷贝构造函数（沿用 @p other 的分配器）。
         BasicAData(const BasicAData& other)
         : allocator(other.allocator), data(clone_data(other.data, other.allocator)) {}
         
+        /// @brief Move constructor. / 移动构造函数。
         BasicAData(BasicAData&& other) ALIB5_NOEXCEPT : allocator(other.allocator) {
             *this = std::move(other);
         }
 
+        /// @brief Allocator-extended copy constructor. / 带 PMR 分配器的拷贝构造函数。
         BasicAData(const BasicAData& other, std::pmr::memory_resource* __a) : allocator(__a) {
             data = clone_data(other.data, __a);
         }
 
+        /// @brief Construct a `TObject` node copied from @p other. / 从 `Object` 拷贝构造 `TObject` 节点。
         BasicAData(const BasicAData::Object& other, std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE) : allocator(__a) {
             set<BasicAData::Object>();
             object() = other;
         }
 
+        /// @brief Construct a `TArray` node copied from @p other. / 从 `Array` 拷贝构造 `TArray` 节点。
         BasicAData(const BasicAData::Array& other, std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE) : allocator(__a) {
             set<BasicAData::Array>();
             array() = other;
         }
 
+        /// @brief Construct a `TValue` node copied from @p other. / 从 `ValueType` 拷贝构造 `TValue` 节点。
         BasicAData(const value_type& other, std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE) : allocator(__a) {
             set<value_type>();
             value() = other;
         }
 
+        /// @brief Construct a `TNull` node from `std::monostate`. / 从 `std::monostate` 构造 `TNull` 节点。
         BasicAData(const std::monostate& other, std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE) : allocator(__a) {
             set<std::monostate>();
         }
@@ -781,7 +833,7 @@ namespace alib5 {
         ~BasicAData() = default;
 
         /**
-         * @brief Returns a detached copy of this data.
+         * @brief Returns a detached copy of this data. / 返回当前节点的独立深拷贝。
          * 
          * @par Original Comments:
          * English: Solves the crash caused by assignment between parent and child. Issue resolved, API retained for compatibility.
@@ -789,20 +841,31 @@ namespace alib5 {
          */
         BasicAData detach() const { return *this; }
 
+        /// @brief Return active node kind (`TNull`, `TValue`, `TObject`, `TArray`). / 获取当前节点类型枚举。
         inline Type get_type() const { return (Type)data.index(); }
+        /// @brief Check whether node is `TNull`. / 判断是否为 null 节点。
         inline bool is_null() const { return get_type() == TNull; }
+        /// @brief Check whether node is `TObject`. / 判断是否为对象节点。
         inline bool is_object() const { return get_type() == TObject; }
+        /// @brief Check whether node is `TArray`. / 判断是否为数组节点。
         inline bool is_array() const { return get_type() == TArray; }
+        /// @brief Check whether node is `TValue`. / 判断是否为标量值节点。
         inline bool is_value() const { return get_type() == TValue; }
 
+        /// @brief Recursively compare two `BasicAData` trees under @p strategy. / 按指定策略递归比较两棵数据树是否相等。
         static bool equals(const BasicAData& left, const BasicAData& right, CompareStrategy strategy = CompareStrategy::Strict);
+        /// @brief Compare this tree against @p b under @p strategy. / 与另一数据树按指定策略比较是否相等。
         bool equals(const BasicAData& b, CompareStrategy strategy = CompareStrategy::Strict) const {
             return equals(*this, b, strategy);
         }
 
+        /// @brief Access underlying `ValueType` (panics if not `TValue`). / 获取标量值引用（非 `TValue` 则 panic）。
         value_type& value() { return __get_value<value_type>(); }
+        /// @brief Access underlying `Object` (panics if not `TObject`). / 获取对象引用（非 `TObject` 则 panic）。
         Object& object() { return __get_value<Object>(); }
+        /// @brief Access underlying `Array` (panics if not `TArray`). / 获取数组引用（非 `TArray` 则 panic）。
         Array& array() { return __get_value<Array>(); }
+        /// @brief Access underlying `std::monostate` (panics if not `TNull`). / 获取 null 状态引用（非 `TNull` 则 panic）。
         std::monostate& null() { return __get_value<std::monostate>(); }
         
         const value_type& value() const { return __get_value<value_type>(); }
@@ -810,6 +873,7 @@ namespace alib5 {
         const Array& array() const { return __get_value<Array>(); }
         const std::monostate& null() const { return __get_value<std::monostate>(); }
 
+        /// @brief Assign a scalar value (auto-promotes `TNull` -> `TValue`). / 赋值标量（`TNull` 会自动转为 `TValue`）。
         template<IsNodeValue T> 
         BasicAData& operator=(T&& val) {
             value_type& v = __ensure_type<value_type>();
@@ -817,6 +881,7 @@ namespace alib5 {
             return *this;
         }
 
+        /// @brief Reset to `TNull` and assign @p val (allows changing node category). / 重置为 `TNull` 后赋值（允许跨类别改写）。
         template<class T> 
         BasicAData& rewrite(T&& val) {
             set<std::monostate>();
@@ -842,7 +907,8 @@ namespace alib5 {
             return *this;
         }
 
-        BasicAData(std::initializer_list<const BasicAData> list) {
+        BasicAData(std::initializer_list<const BasicAData> list, std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE)
+            : BasicAData(__a) {
             *this = list;
         }
 
@@ -872,40 +938,48 @@ namespace alib5 {
             return *this;
         }
 
+        /// @brief Access or create child by key (auto-promotes `TNull` -> `TObject`). / 按键名访问或创建子节点（`TNull` 自动转为 `TObject`）。
         BasicAData& operator[](std::string_view visit) {
             Object& o = __ensure_type<Object>();
             return o[visit];
         }
 
+        /// @brief Const access by key (panics if not `TObject` or key missing). / 只读按键访问子节点。
         const BasicAData& operator[](std::string_view visit) const {
             return object()[visit];
         }
 
+        /// @brief Access or expand array element by index (supports negative indices; auto-promotes `TNull` -> `TArray`). / 按下标访问或扩展数组元素（支持负索引）。
         BasicAData& operator[](std::ptrdiff_t visit) {
             Array& o = __ensure_type<Array>();
             return o[visit];
         }
 
+        /// @brief Const access to array element by index. / 只读按数组下标访问元素。
         const BasicAData& operator[](std::ptrdiff_t visit) const {
             return array()[visit];
         }
 
+        /// @brief Convert scalar value to @p T (panics if not `TValue` or conversion fails). / 将标量值转换为类型 @p T。
         template<class T> 
         auto to() const {
             return value().template to<T>();
         }
 
+        /// @brief Safely convert scalar value to @p T; returns `std::nullopt` if node is not `TValue`. / 安全尝试转换为 @p T；非 `TValue` 返回 `std::nullopt`。
         template<class T> 
         auto try_to() -> std::optional<decltype(to<T>())> const {
             if(get_type() != TValue) return std::nullopt;
             return std::optional(to<T>());
         }
 
+        /// @brief Probe conversion of scalar value to @p T. / 探测标量值是否可转换为 @p T。
         template<class T> 
         auto expect() const {
             return value().template expect<T>();
         }
 
+        /// @brief Probe conversion returning `std::nullopt` if node is not `TValue`. / 若节点非 `TValue` 则返回 `std::nullopt`，否则执行 `expect<T>()`。
         template<class T> 
         auto try_expect() -> std::optional<decltype(expect<T>())> const {
             if(get_type() != TValue) return std::nullopt;
@@ -913,16 +987,20 @@ namespace alib5 {
         }
 
         /**
-         * @brief Jumps to a specific pointer path. Returns nullptr if missing.
+         * @brief Jumps to a specific pointer path (e.g., `/a/b/0`). Returns nullptr if missing. / 按 JSON Pointer 风格路径跳转，缺失返回 nullptr。
+         * @param path Path expression. / 路径表达式。
+         * @param invoke_err Whether to emit error callbacks when path syntax is invalid. / 语法错误时是否上报错误。
          */
         const BasicAData* ALIB5_API jump_ptr(std::string_view path, bool invoke_err = true) const;
 
+        /// @brief Mutable overload of `jump_ptr`. / `jump_ptr` 的可写重载。
         BasicAData* jump_ptr(std::string_view path, bool invoke_err = true) {
             return const_cast<BasicAData*>(
                 (((const BasicAData*)this)->jump_ptr(path, invoke_err))
             );
         }
 
+        /// @brief Jump to @p path and return a mutable reference (panics if missing). / 按路径跳转并返回可写引用（找不到则 panic）。
         BasicAData& jump(std::string_view path, bool invoke_err = true) {
             BasicAData* ptr = jump_ptr(path, invoke_err);
             [[unlikely]] if(!ptr) {
@@ -931,6 +1009,7 @@ namespace alib5 {
             return *ptr; 
         }
 
+        /// @brief Jump to @p path and return a const reference (panics if missing). / 按路径跳转并返回只读引用（找不到则 panic）。
         const BasicAData& jump(std::string_view path, bool invoke_err = true) const {
             const BasicAData* ptr = jump_ptr(path, invoke_err);
             [[unlikely]] if(!ptr) {
@@ -954,19 +1033,33 @@ namespace alib5 {
             return false;
         }
         
+        /**
+         * @brief Recursively prune empty/matching nodes bottom-up. / 自底向上递归裁剪空节点或满足条件的节点。
+         * @tparam PruneArray Whether to also prune elements inside arrays. / 是否裁剪数组内部元素。
+         * @tparam EmptyFn Predicate returning true if a node should be pruned. / 判定节点是否应被裁剪的谓词。
+         * @param fn Predicate instance. / 裁剪谓词。
+         * @return Reference to `*this`. / 返回自身引用。
+         */
         template<bool PruneArray = false, IsPruneFn<BasicAData> EmptyFn = decltype(__prune__default)>
         BasicAData& prune(EmptyFn&& fn = __prune__default);
 
         template<class Other, class MergeFn>
         BasicAData& __merge_impl(Other&& in, MergeFn&& fn);
 
+        /**
+         * @brief Recursively merge @p in into `*this` (const source). / 将 @p in 递归合并到当前树中（拷贝语义）。
+         * @tparam MergeFn Conflict resolution callback type satisfying `IsMergeFn`. / 冲突决策回调类型。
+         * @param in Source data tree. / 源数据树。
+         * @param fn Conflict callback (`Override` or `Skip`). / 冲突回调。
+         * @return Reference to `*this`. / 返回自身引用。
+         */
         template<IsMergeFn<BasicAData> MergeFn = decltype(__merge__default)>
         inline BasicAData& merge(const BasicAData& in, MergeFn&& fn = __merge__default) {
             return __merge_impl<const BasicAData&>(in, std::forward<MergeFn>(fn));
         }
 
         /**
-         * @brief Fast r-value merge logic.
+         * @brief Fast r-value merge logic (moves compatible nodes when allocators match). / 快速右值合并（同分配器下优先移动节点）。
          * 
          * @par Original Comments:
          * English: Fast r-value processing.
@@ -977,6 +1070,15 @@ namespace alib5 {
             return __merge_impl<BasicAData&&>(std::move(in), std::forward<MergeFn>(fn));
         }
 
+        /**
+         * @brief Compute structural diff between `*this` and @p in. / 计算当前树与 @p in 的结构差异。
+         * @tparam DiffFn Diff filter callback satisfying `IsDiffFn`. / 差异过滤回调类型。
+         * @param in Reference tree to diff against. / 对比目标树。
+         * @param added_or_modified Optional output tree receiving keys added/changed in @p in. / 可选输出：新增或变更项。
+         * @param src_lack_of Optional output tree receiving keys present in `*this` but missing in @p in. / 可选输出：目标树缺失项。
+         * @param fn Per-node diff filter. / 节点级差异过滤函数。
+         * @return true if any difference exists, false if identical. / 存在差异返回 true，完全一致返回 false。
+         */
         template<IsDiffFn<BasicAData> DiffFn = decltype(__diff__default)>
         inline bool diff(
             const BasicAData& in,
@@ -985,26 +1087,31 @@ namespace alib5 {
             DiffFn&& fn = __diff__default
         ) const;
 
+        /// @brief Parse @p data in memory using @p DataPolicy (default `data::JSON`). / 使用指定解析策略从内存文本加载数据。
         template<IsDataParser<BasicAData> DataPolicy = data::JSON> 
         auto load_from_memory(std::string_view data, DataPolicy&& parser = DataPolicy()) {
             return std::forward<DataPolicy>(parser).parse(data, *this);
         }
 
+        /// @brief Read @p entry and parse its contents via @p DataPolicy. / 从 `FileEntry` 读取并解析数据。
         template<IsDataParser<BasicAData> DataPolicy = data::JSON> 
         auto load_from_entry(io::FileEntry entry, DataPolicy&& parser = DataPolicy()) {
             return load_from_memory(entry.read(), std::forward<DataPolicy>(parser));
         }
 
+        /// @brief Load and parse file at @p path via @p DataPolicy. / 从文件路径读取并解析数据。
         template<IsDataParser<BasicAData> DataPolicy = data::JSON> 
         auto load_from_file(std::string_view path, DataPolicy&& parser = DataPolicy()) {
             return load_from_entry(io::load_entry(path, false), std::forward<DataPolicy>(parser));
         }
 
+        /// @brief Serialize `*this` into @p target using @p Dumper (default `data::JSON`). / 使用指定转储策略序列化到目标缓冲。
         template<IsDataDumper<BasicAData> Dumper = data::JSON, class T> 
         auto dump(T& target, Dumper&& dumper = Dumper()) const {
             return std::forward<Dumper>(dumper).dump(target, *this);
         }
 
+        /// @brief Serialize `*this` into a newly allocated `std::pmr::string` bound to @p res. / 序列化为绑定到 @p res 的 `std::pmr::string`。
         template<IsDataDumper<BasicAData> Dumper = data::JSON> 
         auto dump_to_string(Dumper&& dumper = Dumper(), std::pmr::memory_resource* res = ALIB5_DEFAULT_MEMORY_RESOURCE) const {
             std::pmr::string str(res);
@@ -1012,6 +1119,7 @@ namespace alib5 {
             return str;
         }
 
+        /// @brief Serialize `*this` and write the output to @p entry. / 序列化并写入 `FileEntry`。
         template<IsDataDumper<BasicAData> Dumper = data::JSON> 
         auto dump_to_entry(const io::FileEntry& entry, Dumper&& dumper = Dumper(), std::pmr::memory_resource* res = ALIB5_DEFAULT_MEMORY_RESOURCE) const {
             std::pmr::string str(res);
@@ -1020,22 +1128,33 @@ namespace alib5 {
             return val;
         }       
 
+        /// @brief Serialize `*this` and write the output to @p file_path. / 序列化并写入指定文件路径。
         template<IsDataDumper<BasicAData> Dumper = data::JSON> 
         auto dump_to_file(std::string_view file_path, Dumper&& dumper = Dumper(), std::pmr::memory_resource* res = ALIB5_DEFAULT_MEMORY_RESOURCE) const {
             return dump_to_entry(io::load_entry(file_path, false), std::forward<Dumper>(dumper), res);
         }
 
+        /// @brief Convenience shorthand for `dump_to_string`. / `dump_to_string` 的便捷简写。
         template<IsDataDumper<BasicAData> Dumper = data::JSON>
         auto str(Dumper&& dmp = Dumper()) const {
             return dump_to_string(std::forward<Dumper>(dmp));
         }
         
+        /// @brief Log formatting adapter (`CanForward` concept) delegating to `dump`. / 日志流适配接口，委托给 `dump`。
         template<class STR, class Dumper = data::JSON> 
         void write_to_log(STR& s) const {
             dump(s, Dumper());
         }
     };
 
+    /**
+     * @brief Construct and parse a `BasicAData<V>` directly from an in-memory text buffer. / 直接从内存文本构造并解析 `BasicAData<V>`。
+     * @tparam Dumper Parser policy type (default `data::JSON`). / 解析策略类型。
+     * @tparam V Value policy type (default `CacheValue`). / 标量值策略类型。
+     * @param mem Source text buffer. / 源文本。
+     * @param __a PMR memory resource for the resulting tree. / 结果树使用的 PMR 内存资源。
+     * @return Parsed `BasicAData<V>` tree. / 解析后的数据树。
+     */
     template<class Dumper = data::JSON,class V = CacheValue>
     inline BasicAData<V> adata_from_memory(std::string_view mem, std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE) {
         BasicAData<V> data(__a);
@@ -1043,33 +1162,41 @@ namespace alib5 {
         return data;
     }
 
-    /// 转换值
+    /// @brief Convert a leaf `BasicAData<V1>` scalar into value policy `V2` preserving scalar type tag. / 在不同值策略间无损转换单个标量值。
     template<class V2, class V1>
     V2 convert_value(const BasicAData<V1>& src);
 
-    /// 对不同类型的data进行迁移
-    /// 不会对dest进行清空,而是采用bfs慢慢赋值
+    /**
+     * @brief Migrate a `BasicAData<V1>` tree into an existing `BasicAData<V2>` tree via iterative BFS. / 通过迭代 BFS 将 `BasicAData<V1>` 迁移到已有 `BasicAData<V2>` 树（不清空目标原有节点）。
+     * @tparam V1 Source value policy. / 源值策略。
+     * @tparam V2 Destination value policy. / 目标值策略。
+     * @param dest Destination tree. / 目标树。
+     * @param src Source tree. / 源树。
+     */
     template<class V1,class V2>
     void migrate(BasicAData<V2> & dest,const BasicAData<V1> & src);
 
+    /// @brief Rvalue overload of `migrate` moving string buffers where possible. / 支持移动语义的 `migrate` 重载。
     template<class V1, class V2>
     void migrate(BasicAData<V2>& dest, BasicAData<V1>&& src);
 
+    /// @brief Construct a new `BasicAData<V1>` migrated from @p src. / 从 @p src 迁移构建新的 `BasicAData<V1>`。
     template<class V1, class V2>
     BasicAData<V1> migrate(const BasicAData<V1>& src);
 
+    /// @brief Construct a new `BasicAData<V1>` move-migrated from @p src. / 从右值 @p src 迁移构建新的 `BasicAData<V1>`。
     template<class V1, class V2>
     BasicAData<V1> migrate(BasicAData<V1>&& src);
 
-    using AData = BasicAData<>;
-    using dvalue_t = CacheValue;
-    using dadata_t = AData;
-    using dobject_t = AData::Object;
-    using darray_t = AData::Array;
-    using dtype_t = AData::Type;
-    using dvalue_type_t = CacheValue::Type;
+    using AData = BasicAData<>;                    ///< Default dynamic data node using `CacheValue`. / 默认动态数据节点（使用 `CacheValue`）。
+    using dvalue_t = CacheValue;                   ///< Alias for `CacheValue`. / `CacheValue` 别名。
+    using dadata_t = AData;                        ///< Alias for `AData`. / `AData` 别名。
+    using dobject_t = AData::Object;               ///< Alias for `AData::Object`. / `AData::Object` 别名。
+    using darray_t = AData::Array;                 ///< Alias for `AData::Array`. / `AData::Array` 别名。
+    using dtype_t = AData::Type;                   ///< Alias for `AData::Type`. / `AData::Type` 别名。
+    using dvalue_type_t = CacheValue::Type;        ///< Alias for `CacheValue::Type`. / `CacheValue::Type` 别名。
 
-    using ConstableAData = BasicAData<ConstableValue>;
+    using ConstableAData = BasicAData<ConstableValue>; ///< Thread-safe-const variant using `ConstableValue`. / 使用 `ConstableValue` 的 const 安全变体。
 } // namespace alib5
 
 // ----------------------------------------------------------------------------------------------------
@@ -1165,9 +1292,13 @@ namespace alib5 {
 
         switch(type) {
         case STRING: {
-            std::from_chars_result result {};
-            auto v = ext::to_T<T>(data, &result);
-            return std::make_pair(v, result.ec == std::errc() && result.ptr == (data.data() + data.size()));
+            if constexpr(IsStringLike<T>) {
+                return std::make_pair(std::string_view(data), true);
+            } else {
+                std::from_chars_result result {};
+                auto v = ext::to_T<T>(data, &result);
+                return std::make_pair(v, result.ec == std::errc() && result.ptr == (data.data() + data.size()));
+            }
         }
         case INT:
             return make_value(integer);
@@ -1543,53 +1674,62 @@ namespace alib5 {
             return nullptr;
         }
 
-        auto splits = str::split(path, '/');
-        std::span<std::string_view> main = splits;
-        main = main.subspan(1);
-
         const BasicAData<V>* current = this;
-        int index = 0;
-        value_type val(allocator);
+        std::pmr::string cast(allocator);
+        size_t seg_start = 1;
 
-        while(index < main.size()) {
-            std::string_view s = main[index];
-            ++index;
+        while(seg_start <= path.size()) {
+            size_t next_slash = path.find('/', seg_start);
+            std::string_view s = (next_slash == std::string_view::npos)
+                ? path.substr(seg_start)
+                : path.substr(seg_start, next_slash - seg_start);
+            seg_start = (next_slash == std::string_view::npos) ? (path.size() + 1) : (next_slash + 1);
 
-            val = s;
-
-            if(auto ss = val.template expect<int>(); ss.second && current->is_array()) {
-                auto* ptr = current->array().at_ptr(ss.first);
-                if(ptr) {
-                    current = ptr;
+            if(current->is_array()) {
+                std::ptrdiff_t idx = 0;
+                auto fc = std::from_chars(s.data(), s.data() + s.size(), idx);
+                if(fc.ec == std::errc{} && fc.ptr == (s.data() + s.size())) {
+                    auto* ptr = current->array().at_ptr(idx);
+                    if(ptr) {
+                        current = ptr;
+                    } else {
+                        if(err) {
+                            invoke_error(err_locate_error, "Locate failed when finding array index {}!", idx);
+                        }
+                        return nullptr;
+                    }
                 } else {
                     if(err) {
-                        invoke_error(err_locate_error, "Locate failed when finding array index {}!", ss.first);
+                        invoke_error(err_locate_error, "Locate failed for the lack of depth!");
                     }
                     return nullptr;
                 }
             } else if(current->is_object()) {
-                static thread_local std::string cast = "";
-                cast.clear();
-                for(size_t i = 0; i < s.size(); ++i) {
-                    if(s[i] == '~' && i + 1 < s.size()) {
-                        if(s[i + 1] == '0') {
-                            cast.push_back('~');
-                            ++i;
-                            continue;
-                        } else if(s[i + 1] == '1') {
-                            cast.push_back('/');
-                            ++i;
-                            continue;
+                std::string_view key_view = s;
+                if(s.find('~') != std::string_view::npos) {
+                    cast.clear();
+                    for(size_t i = 0; i < s.size(); ++i) {
+                        if(s[i] == '~' && i + 1 < s.size()) {
+                            if(s[i + 1] == '0') {
+                                cast.push_back('~');
+                                ++i;
+                                continue;
+                            } else if(s[i + 1] == '1') {
+                                cast.push_back('/');
+                                ++i;
+                                continue;
+                            }
                         }
+                        cast.push_back(s[i]);
                     }
-                    cast.push_back(s[i]);
+                    key_view = cast;
                 }
-                auto* ptr = current->object().at_ptr(cast);
+                auto* ptr = current->object().at_ptr(key_view);
                 if(ptr) {
                     current = ptr;
                 } else {
                     if(err) {
-                        invoke_error(err_locate_error, "Locate failed when finding object name {}!", cast);
+                        invoke_error(err_locate_error, "Locate failed when finding object name {}!", key_view);
                     }
                     return nullptr;
                 }
@@ -1609,8 +1749,8 @@ namespace alib5 {
             const BasicAData<V>* left;
             const BasicAData<V>* right;
         };
-        std::deque<Frame> frames;
-        frames.emplace_back(&left, &right);
+        std::pmr::vector<Frame> frames(left.get_allocator());
+        frames.emplace_back(Frame{&left, &right});
 
         while(!frames.empty()) {
             Frame f = frames.back();
@@ -1706,8 +1846,8 @@ namespace alib5 {
             ObjNext(size_t i, SourcePtr s) : index(i), src(s) {}
         };
 
-        std::vector<Job> jobs, next_jobs;
-        std::vector<ObjNext> object_nexts;
+        std::pmr::vector<Job> jobs(allocator), next_jobs(allocator);
+        std::pmr::vector<ObjNext> object_nexts(allocator);
         jobs.emplace_back(this, const_cast<SourcePtr>(&in));
 
         while(!jobs.empty()) {
@@ -1765,7 +1905,7 @@ namespace alib5 {
             BasicAData<V>* current_deleted;
         };
         bool ret = false;
-        std::vector<Job> jobs, next_jobs;
+        std::pmr::vector<Job> jobs(allocator), next_jobs(allocator);
         jobs.emplace_back(Job{this, &in, added_or_modified, src_lack_of});
 
         while(!jobs.empty()) {
@@ -1799,8 +1939,8 @@ namespace alib5 {
                         auto it = dobj.find(mit.first());
                         if(it != dobj.end()) {
                             jobs.emplace_back(Job{
-                                &mit.second(),
                                 &it.second(),
+                                &mit.second(),
                                 cadd ? &(*cadd)[mit.first()] : nullptr,
                                 cdel ? &(*cdel)[mit.first()] : nullptr
                             });
@@ -1832,22 +1972,20 @@ namespace alib5 {
             BasicAData<V>* current;
             bool expanded {false};
         };
-        std::deque<Frame> frames;
-        std::vector<std::string_view> key_rms;
+        std::pmr::vector<Frame> frames(allocator);
+        std::pmr::vector<std::string_view> key_rms(allocator);
         frames.emplace_back(Frame{this, false});
 
         while(!frames.empty()) {
-            Frame& d = frames.back();
+            Frame d = frames.back();
             if(d.current->is_object()) {
                 auto& obj = d.current->object();
                 if(obj.size()) {
                     key_rms.clear();
                     size_t pop_p = frames.size() - 1;
-                    for(auto mit : d.current->object()) {
+                    for(auto mit : obj) {
                         if(fn(mit.second())) {
                             key_rms.emplace_back(mit.first());
-                        } else {
-                            if(!d.expanded) frames.emplace_back(Frame{&mit.second(), false});
                         }
                     }
                     for(auto k : key_rms) {
@@ -1857,8 +1995,12 @@ namespace alib5 {
                         if(fn(*d.current)) {
                             d.current->set_null();
                             frames.erase(frames.begin() + pop_p, frames.end());
+                            continue;
                         }
-                        d.expanded = true;
+                        frames.back().expanded = true;
+                        for(auto mit : obj) {
+                            frames.emplace_back(Frame{&mit.second(), false});
+                        }
                         continue;
                     }
                 }
@@ -1869,19 +2011,19 @@ namespace alib5 {
                     if(arr.size()) {
                         for(auto it = arr.values.begin(); it < arr.values.end(); ) {
                             if(fn(*it)) {
-                                arr.values.erase(it);
+                                it = arr.values.erase(it);
                             } else ++it;
                         }
                         if(!d.expanded) {
                             if(fn(*d.current)) {
                                 d.current->set_null();
                                 frames.pop_back();
-                            } else {
-                                for(auto& i : arr.values) {
-                                    frames.emplace_back(Frame{&i, false});
-                                }
+                                continue;
                             }
-                            d.expanded = true;
+                            frames.back().expanded = true;
+                            for(auto& i : arr.values) {
+                                frames.emplace_back(Frame{&i, false});
+                            }
                             continue;
                         }
                     }
@@ -1908,7 +2050,7 @@ namespace alib5 {
             BasicAData<V2>* d_ptr;
             const BasicAData<V1>* s_ptr;
         };
-        std::vector<StackItem> stack;
+        std::pmr::vector<StackItem> stack(dest.get_allocator());
         stack.push_back({&dest, &src});
 
         while (!stack.empty()) {

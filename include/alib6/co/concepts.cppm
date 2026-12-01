@@ -1,7 +1,7 @@
 /**
  * @file concepts.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 协程概念定义 (alib6.co:concepts)
+ * @brief Coroutine scheduling concepts (`CanUntil`, `IsTask`) / 协程概念定义 (alib6.co:concepts)
  * @version 6.0
  * @date 2026-08-26
  * 

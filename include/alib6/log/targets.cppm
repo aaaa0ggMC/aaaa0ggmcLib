@@ -1,7 +1,7 @@
 /**
  * @file targets.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 内置日志输出目标 (Console 控制台、File 文件、RotateFile 轮转文件与内存缓冲)
+ * @brief Built-in log targets (Console, File, RotateFile, ConsoleBuffer, SyncConsoleBuffer) / 内置日志输出目标 (alib6.log:targets)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -222,8 +222,10 @@ export namespace alib6::lot {
         std::FILE* file{nullptr};
         pmr::string currently_open;
         bool need_close{true};
+        mutable std::mutex file_mutex;
 
         void open_file(std::string_view fp) {
+            std::lock_guard<std::mutex> lock(file_mutex);
             if (file && need_close) {
                 std::fclose(file);
                 file = nullptr;
@@ -240,17 +242,25 @@ export namespace alib6::lot {
 
         explicit File(std::FILE* f) : file(f), need_close(false) {}
 
+        ~File() override {
+            flush();
+            close();
+        }
+
         void write(LogMsg& msg) override {
-            if (!file) return;
             auto p = msg.gen_composed();
+            std::lock_guard<std::mutex> lock(file_mutex);
+            if (!file) return;
             std::fwrite(p.data(), 1, p.size(), file);
         }
 
         void flush() override {
+            std::lock_guard<std::mutex> lock(file_mutex);
             if (file) std::fflush(file);
         }
 
         void close() override {
+            std::lock_guard<std::mutex> lock(file_mutex);
             if (need_close && file) {
                 std::fclose(file);
                 file = nullptr;
@@ -299,6 +309,15 @@ export namespace alib6::lot {
         pmr::string current_fp;
         RotateFileConfig config;
         std::chrono::steady_clock::time_point last_expire{};
+        mutable std::mutex file_mutex;
+
+        void close_unlocked() {
+            if (f) {
+                std::fclose(f);
+                f = nullptr;
+                bytes_written = 0;
+            }
+        }
 
         [[nodiscard]] bool expires() noexcept {
             auto now = std::chrono::steady_clock::now();
@@ -332,7 +351,7 @@ export namespace alib6::lot {
 
         void try_open() {
             if (f && !expires()) return;
-            close();
+            close_unlocked();
             auto path = get_current_filepath();
             f = std::fopen(path.data(), "a");
             if (!f && config.failed_open_fn) {
@@ -344,28 +363,33 @@ export namespace alib6::lot {
         }
 
         void flush() override {
+            std::lock_guard<std::mutex> lock(file_mutex);
             if (f) std::fflush(f);
         }
 
         void close() override {
-            if (f) {
-                std::fclose(f);
-                f = nullptr;
-                bytes_written = 0;
-            }
+            std::lock_guard<std::mutex> lock(file_mutex);
+            close_unlocked();
         }
 
         void write(LogMsg& msg) override {
+            auto p = msg.gen_composed();
+            std::lock_guard<std::mutex> lock(file_mutex);
             try_open();
             if (f) {
-                auto p = msg.gen_composed();
                 bytes_written += std::fwrite(p.data(), 1, p.size(), f);
             }
         }
 
         explicit RotateFile(RotateFileConfig cfg = RotateFileConfig{}, memory_resource* mem = get_default_resource())
             : current_fp(mem), config(cfg), last_expire(std::chrono::steady_clock::now()) {
+            std::lock_guard<std::mutex> lock(file_mutex);
             try_open();
+        }
+
+        ~RotateFile() override {
+            flush();
+            close();
         }
     };
 

@@ -2,7 +2,7 @@
  * @file make_table.h
  * @brief Benchmark result table generation helpers. / 基准测试结果表格生成辅助工具。
  * @author aaaa0ggmc
- * @date 2026/07/28
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -49,17 +49,18 @@ namespace alib5{
     };
 
     /**
-     * @brief Builds a log table summarizing multiple BenchmarkResults, with optional row post-processing.
+     * @brief Builds a `log_table` summarizing multiple BenchmarkResults, with optional row post-processing. / 基于多个 BenchmarkResults 构建 `log_table` 汇总表格，支持可选的后处理回调。
      *
      * @par Original Comment:
      * 支持为benchmark make table,内部使用的ForwardFn
      *
-     * @tparam Fn Callback type invoked with the built table (defaults to nullptr_t).
-     * @tparam ForwardFn Callback type invoked with internal row data and the table operator.
-     * @param results Vector of benchmark results to render.
-     * @param fn Optional callback receiving the finished table.
-     * @param ifwd Optional callback invoked with (data, op) to inject extra columns/rows.
-     * @return The configured log table.
+     * @tparam Fn Callback type invoked with the built `log_table` (defaults to `std::nullptr_t`). / 接收已构建 `log_table` 的回调类型。
+     * @tparam ForwardFn Callback type invoked with `(rdata, op)` to inject extra columns/rows. / 内部用于追加额外行列的回调类型。
+     * @param results Vector of benchmark results to render. / 待渲染的基准测试结果列表。
+     * @param fn Optional callback receiving the finished `log_table`. / 可选后处理回调，接收成品表格。
+     * @param ifwd Optional callback invoked with `(data, op)` inside table construction. / 可选内部转发回调 `(data, op)`。
+     * @return The configured `log_table`. / 配置完成的 `log_table`。
+     * @note Returns a `log_table` for `alogger` streaming; for standalone UTF-8/PMR tables see `alib5::table::make_table` in `atable.h`. / 返回用于 `alogger` 流式输出的 `log_table`；如需独立 PMR 表格请使用 `atable.h` 中的 `alib5::table::make_table`。
      */
     template<class Fn = std::nullptr_t,class ForwardFn = std::nullptr_t>
     inline auto make_table(const std::vector<BenchmarkResults>& results,Fn&& fn = nullptr,ForwardFn && ifwd = nullptr){
@@ -68,7 +69,7 @@ namespace alib5{
         std::vector<InternalData> rdata;
         for(const BenchmarkResults & r : results){
             if(r.results.empty())continue;
-            rdata.emplace_back(r.m_precision,r.m_name,r.calculate());
+            rdata.emplace_back(r.m_precision,std::string(r.m_name),r.calculate());
         }
         if(rdata.empty())return log_table([](auto &op){});
         auto table = log_table([fwd = std::forward<ForwardFn>(ifwd),data = std::move(rdata)](auto & op){
@@ -128,6 +129,9 @@ namespace alib5{
         return make_table(results,std::forward<Fn>(fn));
     }
 
+    template<class Fn = std::nullptr_t>
+    inline auto make_table_compare(const BenchmarkResults& a,const BenchmarkResults & b,size_t precision = 6,Fn&& fn = nullptr);
+
     /**
      * @brief Runs two callables under identical benchmark settings and renders a comparison table.
      *
@@ -164,8 +168,8 @@ namespace alib5{
      * @param fn Optional callback receiving the finished table.
      * @return The configured comparison log table.
      */
-    template<class Fn = std::nullptr_t>
-    inline auto make_table_compare(const BenchmarkResults& a,const BenchmarkResults & b,size_t precision = 6,Fn&& fn = nullptr){
+    template<class Fn>
+    inline auto make_table_compare(const BenchmarkResults& a,const BenchmarkResults & b,size_t precision,Fn&& fn){
         std::vector<BenchmarkResults> results = {a,b};
         return make_table(results,std::forward<Fn>(fn),[precision](const std::vector<detail::compact_mk_table::InternalData> & data,detail::Operator & op){
             if(data.size() < 2)return; // 数据没凑齐

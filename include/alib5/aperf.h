@@ -2,7 +2,7 @@
  * @file aperf.h
  * @brief Lightweight benchmark utilities with warm-up, repeat, and statistics (time/CV/stddev). / 简易性能基准工具，提供预热、重复运行与统计（耗时/变异系数/标准差）。
  * @author aaaa0ggmc
- * @date 2026/10/26
+ * @date 2026/12/01
  * @version 5.5
  * @copyright Copyright(c) 2026
  *
@@ -23,6 +23,7 @@
 #define ALIB5_APERF
 #include <alib5/aclock.h>
 #include <alib5/autil.h>
+#include <atomic>
 #include <sstream>
 #include <iomanip>
 #include <cmath>
@@ -46,9 +47,13 @@ namespace alib5{
     template <typename T>
     inline __attribute__((always_inline)) void do_not_optimize(T const& value) noexcept {
         #if defined(__GNUC__) || defined(__clang__)
-            asm volatile("" : : "g"(value) : "memory");
+            if constexpr (sizeof(T) <= sizeof(void*) && std::is_trivially_copyable_v<T>) {
+                asm volatile("" : : "r,m"(value) : "memory");
+            } else {
+                asm volatile("" : : "g"(&value) : "memory");
+            }
         #else
-            static_cast<void>(value);
+            std::atomic_signal_fence(std::memory_order_acq_rel);
         #endif
     }
 
@@ -62,7 +67,7 @@ namespace alib5{
         #if defined(__GNUC__) || defined(__clang__)
             asm volatile("" : : : "memory");
         #else
-            // 非 GCC/Clang 环境下的回退方案
+            std::atomic_signal_fence(std::memory_order_acq_rel);
         #endif
     }
 
@@ -115,15 +120,15 @@ namespace alib5{
         /// @brief Decimal digits used for non-CV fields. 除了CV外精度
         size_t m_precision { 6 };
 
-        /// @brief Cached aggregates computed by calculate(). Aggregated statistics over all runs.
+        /// @brief Cached aggregates computed by calculate(). / calculate() 计算出的汇总统计信息。
         struct CalculateInfo{
-            double sum { 0 };
-            double shortest_avg { std::numeric_limits<double>::max() };
-            double longest_avg { 0 };
-            uint32_t times { 0 };
-            double stddev { 0 };
-            double global_aver { 0 };
-            double cv { 0 };
+            double sum { 0 };                                           ///< Total elapsed time across all runs (ms). / 所有轮次总耗时 (ms)。
+            double shortest_avg { std::numeric_limits<double>::max() }; ///< Minimum per-run average iteration time (ms). / 最短单轮平均耗时 (ms)。
+            double longest_avg { 0 };                                   ///< Maximum per-run average iteration time (ms). / 最长单轮平均耗时 (ms)。
+            uint32_t times { 0 };                                       ///< Total iteration count across all runs. / 总迭代次数。
+            double stddev { 0 };                                        ///< Sample standard deviation across weighted run averages (ms). / 样本标准差 (ms)。
+            double global_aver { 0 };                                   ///< Global average time per iteration (ms). / 全局单次平均耗时 (ms)。
+            double cv { 0 };                                            ///< Coefficient of variation percentage (`stddev / global_aver * 100`). / 变异系数百分比。
         };
 
         /// @brief alib6 parity: 可指定内存资源 / allocator-aware construction
@@ -306,7 +311,15 @@ namespace alib5{
     };
 
     /**
-     * @brief 便捷基准测试入口函数（alib6 形状）
+     * @brief Convenience benchmark helper creating a `Benchmark`, executing `run(times, repeat, mem)`, and tagging @p name. / 便捷基准测试入口函数（alib6 形状）。
+     *
+     * @tparam Function Callable type satisfying `IsValidBenchmarkFunction`. / 满足 `IsValidBenchmarkFunction` 的被测可调用类型。
+     * @param name Display suite name assigned to the returned BenchmarkResults. / 基准测试套件名称。
+     * @param times Iterations executed per measurement batch. / 每组运行的迭代次数。
+     * @param repeat Number of repeated measurement batches. / 重复运行的组数。
+     * @param f Zero-argument callable under test. / 无参被测可调用对象。
+     * @param mem PMR memory resource for the returned BenchmarkResults (`m_name` and `results`). / 返回结果使用的 PMR 内存资源。
+     * @return Aggregated `BenchmarkResults` containing all batch timings. / 包含各组耗时统计的 `BenchmarkResults`。
      * @par Original Comment (alib6):
      * 便捷基准测试入口函数
      */
@@ -350,6 +363,7 @@ namespace alib5 {
 }
 
 namespace std {
+    /// @brief `std::formatter` specialization rendering `SingleBenchmarkResult` via `res.str()`. / 通过 `res.str()` 格式化 `SingleBenchmarkResult` 的 `std::formatter` 特化。
     template<>
     struct formatter<alib5::SingleBenchmarkResult> : formatter<string_view> {
         auto format(const alib5::SingleBenchmarkResult& res, format_context& ctx) const {
@@ -358,6 +372,7 @@ namespace std {
         }
     };
 
+    /// @brief `std::formatter` specialization rendering `BenchmarkResults` via `res.str()`. / 通过 `res.str()` 格式化 `BenchmarkResults` 的 `std::formatter` 特化。
     template<>
     struct formatter<alib5::BenchmarkResults> : formatter<string_view> {
         auto format(const alib5::BenchmarkResults& res, format_context& ctx) const {

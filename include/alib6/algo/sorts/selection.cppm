@@ -1,7 +1,7 @@
 /**
  * @file selection.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 选择排序 (alib6.algo:sort.selection)
+ * @brief Selection sort / 选择排序 (alib6.algo:sort.selection)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -19,6 +19,9 @@ import :base;
 
 export namespace alib6::algo {
 
+    /**
+     * @brief Sort `[i_begin, i_end)` using selection sort / 使用选择排序对 `[i_begin, i_end)` 排序
+     */
     template<
         IsRandomAccessIterator IterType,
         IsCompareFn<typename std::iterator_traits<IterType>::value_type> CompareFn,

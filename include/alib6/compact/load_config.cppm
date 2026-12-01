@@ -1,7 +1,7 @@
 /**
  * @file load_config.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 配置加载，美滋滋
+ * @brief One-stop configuration pipeline: load -> parse -> generate_schema -> validate -> deserialize / 一站式配置加载、校验与反序列化流水线 (alib6.compact:load_config)
  * @version 6.0
  * @date 2026-10-14
  * 

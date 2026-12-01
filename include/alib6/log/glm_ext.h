@@ -1,6 +1,10 @@
 /**
  * @file glm_ext.h
- * @brief GLM 数学类型（vec / qua）的 write_to_log 快速格式化重载（Opt-in）
+ * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
+ * @brief Opt-in `write_to_log` fast formatting overloads for GLM math types (`vec` / `qua`) / GLM 数学类型（vec / qua）的 write_to_log 快速格式化重载（Opt-in）
+ * @version 6.0
+ * @date 2026-09-29
+ * @copyright Copyright (c) 2026
  * @start-date 2026/09/29
  *
  * @warning 这是普通头文件而非模块分区，必须文本包含；切勿放进任何模块接口单元。

@@ -1,7 +1,7 @@
 /**
- * @file insertion.inl
+ * @file insertion.h
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 插入排序实现
+ * @brief Insertion sort over random-access iterators. / 插入排序实现。
  * @version 5.0
  * @date 2026-07-15
  * 
@@ -14,16 +14,16 @@
 
 namespace alib5::algo::sort{
     /**
-     * @brief [R] Basic insertion sort. Time complexity O(n^2). Tier: D
+     * @brief [R] Basic insertion sort. Time complexity `O(n^2)`. Tier: D. / 基础插入排序，时间复杂度 `O(n^2)`。
      * 
-     * @tparam IterType Random access iterator type.
-     * @tparam CompareFn Comparison functor type.
-     * @tparam InjectFn Injection hook type.
-     * @param i_begin Start of the sequence.
-     * @param i_end End of the sequence.
-     * @param i_compare Comparison function.
-     * @param reverse Reverse sort (descending).
-     * @param i_inject Injection hook for swaps.
+     * @tparam IterType Random-access iterator type. / 随机访问迭代器类型。
+     * @tparam CompareFn Comparison functor type. / 比较器类型。
+     * @tparam InjectFn Shift-notification hook type. / 移动注入回调类型。
+     * @param i_begin Start of the sequence. / 待排序区间起始迭代器。
+     * @param i_end End of the sequence. / 待排序区间结束迭代器。
+     * @param i_compare Comparison function. / 二元比较函数。
+     * @param reverse Reverse sort (descending). / 若为 true 则按逆序排序。
+     * @param i_inject Injection hook called for element shifts `(dst, src)`. / 移动回调，在元素后移时传入 `(dst, src)`。
      * 
      * @par Algorithm Rules / 算法规律记录
      * @code

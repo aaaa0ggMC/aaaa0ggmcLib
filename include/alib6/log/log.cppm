@@ -1,7 +1,7 @@
 /**
  * @file log.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief alib6 日志系统核心模块聚合导出
+ * @brief Aggregate module exporting the alib6.log logging subsystem / alib6 日志系统核心模块聚合导出 (alib6.log)
  * @version 6.0
  * @date 2026-08-26
  * 

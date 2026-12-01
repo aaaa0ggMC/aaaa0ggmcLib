@@ -1,11 +1,18 @@
+/**
+ * @file atranslator.cpp
+ * @brief Multi-language i18n translator loading, schema validation, dot-path lookup, and flattening implementation. / 多语言翻译器加载、Schema 校验、点号路径查询与扁平化实现。
+ */
 #include <alib5/atranslator.h>
 
 using namespace alib5;
 
 Translator::Translator(std::pmr::memory_resource* __a)
 :translations(__a)
+,res(__a)
+,schema(__a)
+,validator(__a)
 ,current_language(__a){
-    res = __a;
+    copy_allocator = __a;
 
     /// 内部id名字,比如en_us
     schema["id"] = "REQUIRED TYPE STRING VALIDATE not_empty";
@@ -26,7 +33,7 @@ Translator::Translator(std::pmr::memory_resource* __a)
 }
 
 bool Translator::load_from_memory(std::string_view data){
-    AData tmp;
+    AData tmp(res);
     /// 目前暂时只支持json
     if(!tmp.load_from_memory(data))return false;
     /// 校验
@@ -34,12 +41,12 @@ bool Translator::load_from_memory(std::string_view data){
     if(!validator.validate(tmp,vali_result)){
         return false;
     }
+    auto id_view = tmp["id"].to<std::string_view>();
     /// merge
     if(current_language.empty()){
-        current_language = tmp["id"].to<std::string>();
-        // std::cout << "SET TO" << current_language << std::endl;
+        current_language = id_view;
     }
-    translations[tmp["id"].to<std::string>()].merge(std::move(tmp));
+    translations[id_view].merge(std::move(tmp));
     return true;
 }  
 
@@ -96,42 +103,51 @@ Translator::Result Translator::load_from_entry(io::FileEntry entry,Translator::I
 }  
 
 std::string_view Translator::get_key_value_dots(std::string_view key) const {
-    // 切割
-    // 这里就是纯纯的数据切割,因此不需要拼接字符串
+    if (!translations.is_object()) return key;
     auto it = translations.object().find(current_language);
     if(it == translations.object().end())
         return key;
     const AData * current = &it.second();
 
-    auto vals = str::split(key,'.');
-    for(size_t i = 0;i < vals.size();++i){
+    size_t seg_start = 0;
+    while(seg_start <= key.size()){
+        size_t next_dot = key.find('.', seg_start);
+        std::string_view seg = (next_dot == std::string_view::npos)
+            ? key.substr(seg_start)
+            : key.substr(seg_start, next_dot - seg_start);
+
         if(current->is_array()){
-            pvalue_t lite_value = vals[i];
-            if(auto v = lite_value.expect<int>()){
-                current = current->array().at_ptr(*v);
+            int idx = 0;
+            auto fc = std::from_chars(seg.data(), seg.data() + seg.size(), idx);
+            if(fc.ec == std::errc() && fc.ptr == (seg.data() + seg.size())){
+                current = current->array().at_ptr(idx);
                 if(!current)return key;
             }else return key;
+            seg_start = (next_dot == std::string_view::npos) ? (key.size() + 1) : (next_dot + 1);
         }else if(current->is_object()){
-            std::string_view path = vals[i];
             auto & obj = current->object();
             while(true){
+                std::string_view path = (next_dot == std::string_view::npos)
+                    ? key.substr(seg_start)
+                    : key.substr(seg_start, next_dot - seg_start);
                 auto itt = obj.find(path);
-                if(itt == obj.end()){
-                    ++i;
-                    // 连续内存,就不用拼接了
-                    if(i < vals.size()){
-                        path = std::string_view(path.data(),vals[i].data() + vals[i].length() - path.data());
-                        continue;
-                    }else return key; // 这个也是没找到
+                if(itt != obj.end()){
+                    current = &itt.second();
+                    seg_start = (next_dot == std::string_view::npos) ? (key.size() + 1) : (next_dot + 1);
+                    break;
                 }
-                current = &itt.second();
-                break;
+                if(next_dot == std::string_view::npos){
+                    return key;
+                }
+                next_dot = key.find('.', next_dot + 1);
             }
+        }else{
+            return key;
         }
     }
 
     if(current->is_value())return current->to<std::string_view>();
-    else return key; // 访问的不是根节点
+    else return key; // 访问的不是叶子节点
 }
 
 std::optional<FlattenTranslator> Translator::flatten_dots(std::string_view key,size_t s,std::pmr::memory_resource * __a){
@@ -156,9 +172,9 @@ std::optional<FlattenTranslator> Translator::flatten_dots(std::string_view key,s
         int index {-1};
         std::string_view s {""};
     };
-    std::vector<Frame> frames;
-    std::vector<size_t> seps;
-    std::pmr::string loc (res);
+    std::pmr::vector<Frame> frames(__a);
+    std::pmr::vector<size_t> seps(__a);
+    std::pmr::string loc (__a);
     bool first = true;
 
     frames.emplace_back(&it.second(),0);
@@ -223,6 +239,7 @@ std::optional<FlattenTranslator> Translator::flatten_dots(std::string_view key,s
 }
 
 void FlattenTranslator::build_mapper(){
+    mapper.clear();
     mapper.reserve(offsets.size());
     for(auto & d : offsets){
         mapper.emplace(
@@ -254,9 +271,9 @@ std::optional<FlattenTranslator> Translator::flatten_jsonp(std::string_view key,
         int index {-1};
         std::string_view s {""};
     };
-    std::vector<Frame> frames;
-    std::vector<size_t> seps;
-    std::pmr::string loc (res);
+    std::pmr::vector<Frame> frames(__a);
+    std::pmr::vector<size_t> seps(__a);
+    std::pmr::string loc (__a);
     bool first = true;
 
     frames.emplace_back(&it.second());

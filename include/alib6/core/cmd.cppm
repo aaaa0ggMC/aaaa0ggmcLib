@@ -1,7 +1,7 @@
 /**
  * @file cmd.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 现代化命令行 CLI 交互解释器 (支持别名绑定、类型安全选项、层级路由)
+ * @brief Modern CLI command interpreter with alias binding, typed options, and hierarchical routing / 现代化命令行 CLI 交互解释器 (alib6.core:cmd)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -10,6 +10,7 @@
  */
 module;
 #include <alib6/config.h>
+// GCC 16.2.1 C++26 module cluster stability workaround: keeping <functional> and :storage prevents alib6.ecs.gcm cluster corruption.
 #include <functional>
 
 export module alib6.core:cmd;
@@ -70,7 +71,8 @@ export namespace alib6 {
     }
 
     /**
-     * @brief CLI 命令行解释与分发引擎
+     * @brief CLI command parser, router, and option/toggle dispatch engine / CLI 命令行解释与分发引擎
+     * @note Allocates registered aliases, route tree, and token buffers from the injected PMR memory resource. Supports `--` option-termination sentinel and per-layer option/toggle scoping / 支持 `--` 选项终止符、根层预扫描与分层选项作用域，所有动态容器均由构造注入的 PMR 资源分配
      */
     struct Command {
         Parser parser;
@@ -136,9 +138,7 @@ export namespace alib6 {
 
             template<class T>
             [[nodiscard]] auto get(std::string_view name, T&& default_val) const {
-                auto val = get(name);
-                if (!val) return static_cast<std::decay_t<T>>(default_val);
-                return val.value_or(std::forward<T>(default_val));
+                return get(name).value_or(std::forward<T>(default_val));
             }
 
             [[nodiscard]] pvalue_t key(std::string_view k) const noexcept {
@@ -174,12 +174,12 @@ export namespace alib6 {
 
     private:
         usize dispatch_max_id{0};
-        bool opt_terminated{false}; ///< 已遇到 "--"：其后的 token 一律是位置参数，不再解析选项/开关
 
         panalyser_t judge_fn(
             pcursor_t* cursor,
             pmr::unordered_set<std::string_view>& found_t,
-            pmr::unordered_map<std::string_view, pvalue_t>& found_o
+            pmr::unordered_map<std::string_view, pvalue_t>& found_o,
+            bool& opt_terminated
         );
 
         pmr::vector<Output> dispatch_pipeline(bool remove_head);
@@ -250,17 +250,25 @@ export namespace alib6 {
             }
 
             [[nodiscard]] pmr::string str(memory_resource* mem = get_default_resource()) const {
-                return cmd.generate_help_string(mem);
+                return cmd.generate_help_string(mem, has_color);
             }
 
             template<class Target>
             void write_to_log(Target& target) const {
-                target.append(str());
+                memory_resource* mem = get_default_resource();
+                if constexpr (requires { target.get_allocator().resource(); }) {
+                    if (auto* r = target.get_allocator().resource()) mem = r;
+                }
+                target.append(str(mem));
             }
 
             template<class CTX>
             CTX&& self_forward(CTX&& ctx) const {
-                std::move(ctx) << str();
+                memory_resource* mem = get_default_resource();
+                if constexpr (requires { ctx.cache_str.get_allocator().resource(); }) {
+                    if (auto* r = ctx.cache_str.get_allocator().resource()) mem = r;
+                }
+                std::move(ctx) << str(mem);
                 return std::move(ctx);
             }
         };
@@ -269,7 +277,7 @@ export namespace alib6 {
             return HelpMessage<false>{*this};
         }
 
-        [[nodiscard]] pmr::string generate_help_string(memory_resource* mem = get_default_resource()) const;
+        [[nodiscard]] pmr::string generate_help_string(memory_resource* mem = get_default_resource(), bool color = false) const;
     };
 
     using command_in_t = const Command::Input&;

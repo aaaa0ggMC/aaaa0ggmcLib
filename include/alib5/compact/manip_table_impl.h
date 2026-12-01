@@ -3,7 +3,7 @@
  * @brief Template implementation of streamed ASCII table rendering for log_table.
  * 表格渲染模板实现，将流式上下文中的表格数据渲染为带边框与对齐的 ASCII 表格。
  * @author aaaa0ggmc
- * @date 2026/06/20
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -16,7 +16,7 @@ namespace alib5{
 
     template<class Lg>
     /**
-     * @brief Render the accumulated table operator data into a bordered, aligned ASCII table.
+     * @brief Render the accumulated table operator data into a bordered, aligned ASCII table. / 将表格构建代理收集的数据渲染为带边框与对齐的文本表格。
      *
      * Consumes the streamed context's table operator, computes per-column and per-row
      * dimensions from the gathered items (filling defaults where needed), then emits
@@ -33,9 +33,10 @@ namespace alib5{
      * 第二次遍历,生成内容
      * 生成bottom border
      *
-     * @tparam Lg Logger type carried by the streamed context.
-     * @param ctx Rvalue streamed context holding the table operator and output buffer.
-     * @return The forwarded streamed context (moved) with the rendered table appended.
+     * @tparam Lg Logger or mock factory type carried by the streamed context. / 流式上下文持有的工厂类型。
+     * @param ctx Rvalue streamed context holding the output buffer and allocators. / 持有输出缓冲与分配器的右值流式上下文。
+     * @return The forwarded streamed context (moved) with the rendered table appended. / 附加渲染表格后的流式上下文。
+     * @note PMR: cell map `data` allocates from `ctx.factory.get_msg_str_alloc()`, while internal layout scratch vectors use the default allocator. / PMR：`data` 映射使用 `ctx.factory.get_msg_str_alloc()` 分配，排版临时数组使用默认分配器。
      */
     inline StreamedContext<Lg>&& log_table::_self_forward(StreamedContext<Lg> && ctx){
         data_t data(ctx.factory.get_msg_str_alloc());
@@ -58,6 +59,7 @@ namespace alib5{
         };
         /// 这里传入的大小都是逻辑大小,并且假设line_sep等等逻辑大小就是1
         auto gen_data = [](std::string & buf,std::string_view base,size_t logical_size){
+            if (base.empty() || logical_size == 0) return std::string_view{};
             size_t current = buf.size() / base.size();
             if(current < logical_size){
                 buf.reserve(buf.size() + (logical_size - current) * base.size());

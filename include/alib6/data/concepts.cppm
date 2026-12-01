@@ -1,7 +1,7 @@
 /**
  * @file concepts.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief alib6 动态数据结构概念与枚举策略定义 (alib6.data:concepts)
+ * @brief Dynamic data tree concepts and comparison/merge policy enums / 动态数据结构概念与比较/合并策略定义 (alib6.data:concepts)
  * @version 6.0
  * @date 2026-08-26
  * 

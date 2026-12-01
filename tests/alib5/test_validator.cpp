@@ -419,3 +419,64 @@ TEST(ValidatorPort, DefaultValueStillLandsOnScalarListSlot) {
     EXPECT_TRUE(r.success) << std::format("{}", r);
     EXPECT_EQ(doc["level"].to<int>(), 11);
 }
+
+TEST(ValidatorPort, ValidatorCopyMoveAndUnknownDirective) {
+    alib5::test::CountingMemoryResource tracker;
+
+    {
+        AData schema(&tracker);
+        schema["name"] = "TYPE STRING MIN 1";
+        schema["port"] = "TYPE INT MIN 1024 MAX 65535";
+
+        Validator v1(schema, &tracker);
+        Validator v2(v1);
+        Validator v3(std::move(v2));
+
+        AData good(&tracker);
+        good["name"] = "srv";
+        good["port"] = 8080;
+        EXPECT_TRUE(v3.validate(good).success);
+
+        AData bad(&tracker);
+        bad["name"] = "";
+        bad["port"] = 80;
+        EXPECT_FALSE(v3.validate(bad).success);
+
+        // 未知 DSL 指令必须触发解析/构建失败而非静默放行
+        AData invalid_schema(&tracker);
+        invalid_schema["field"] = "TYPE INT TOTALLY_UNKNOWN_DIRECTIVE";
+        Validator invalid_v(&tracker);
+        auto parse_err = invalid_v.from_adata(invalid_schema);
+        EXPECT_FALSE(parse_err.empty());
+    }
+
+    EXPECT_FALSE(tracker.has_leak());
+    EXPECT_EQ(tracker.live_bytes(), 0u);
+}
+
+TEST(ValidatorPort, TomlDumpRoundTrip) {
+    alib5::test::CountingMemoryResource tracker;
+
+    {
+        AData src(&tracker);
+        src["title"] = "alib5-config";
+        src["nested"]["port"] = 9000;
+        src["nested"]["tls"] = true;
+        src["nested"]["tags"][0] = "fast";
+        src["nested"]["tags"][1] = "pmr";
+
+        auto dumped = src.str<alib5::data::TOML>();
+        EXPECT_NE(dumped.find("title"), std::string::npos);
+        EXPECT_NE(dumped.find("port"), std::string::npos);
+
+        AData roundtrip(&tracker);
+        EXPECT_TRUE(roundtrip.load_from_memory<alib5::data::TOML>(dumped));
+        EXPECT_EQ(roundtrip["title"].to<std::string_view>(), "alib5-config");
+        EXPECT_EQ(roundtrip["nested"]["port"].to<int>(), 9000);
+        EXPECT_TRUE(roundtrip["nested"]["tls"].to<bool>());
+        EXPECT_EQ(roundtrip["nested"]["tags"].array().size(), 2u);
+    }
+
+    EXPECT_FALSE(tracker.has_leak());
+    EXPECT_EQ(tracker.live_bytes(), 0u);
+}

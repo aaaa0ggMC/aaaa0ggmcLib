@@ -1,7 +1,7 @@
 /**
  * @file kernel.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 现代化动态数据树核心 (alib6.data:kernel)
+ * @brief Dynamic PMR data tree core (Value, BasicAData, Object, Array, merge/diff/prune/migrate) / 现代化动态数据树核心 (alib6.data:kernel)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -23,17 +23,18 @@ namespace pmr = std::pmr;
 
 export namespace alib6::data {
 
-    /// 数组访问自动扩展缓冲上限
+    /// @brief Maximum auto-expansion offset allowed on non-const Array::operator[] out-of-bounds access / 非 const 数组越界访问自动扩展缓冲上限
     inline constexpr usize conf_array_auto_expand = 4;
 
-    /// 浮点数比对 epsilon 容差
+    /// @brief Absolute epsilon tolerance for floating-point comparisons in Value::equals / 浮点数比对绝对容差
     inline constexpr double conf_value_compare_epsilon = 1e-12;
 
     class JSON;
     class TOML;
 
     /**
-     * @brief 现代化动态值包装器 (支持 String, Int64, Double, Bool 与 PMR 内存管理)
+     * @brief Dynamic scalar value wrapper (String, Int64, Double, Bool) with lazy string caching and PMR backing / 现代化动态值包装器 (支持 String, Int64, Double, Bool 与 PMR 内存管理)
+     * @note Scalar mutations set `data_dirt = true` and defer stringification until `sync_to_string()`, `expect<std::string_view>()`, or `write_to_log()` / 标量写入延迟同步至 `pmr::string`，在需要字符串视图时按需序列化
      */
     struct Value {
         enum Type : u8 {
@@ -53,6 +54,15 @@ export namespace alib6::data {
             double floating;
             bool boolean;
         };
+
+        void copy_scalar_from(const Value& other) noexcept {
+            switch (other.type) {
+                case INT:      integer = other.integer; break;
+                case FLOATING: floating = other.floating; break;
+                case BOOL:     boolean = other.boolean; break;
+                default:       integer = 0; break;
+            }
+        }
 
         void mark() const noexcept { data_dirt = true; }
 
@@ -93,19 +103,26 @@ export namespace alib6::data {
             : data(std::string_view(d), mem), data_dirt(false), type(STRING), integer(0) {}
 
         Value(const Value& other, memory_resource* mem = get_default_resource())
-            : data(other.data, mem), data_dirt(other.data_dirt), type(other.type), integer(other.integer) {}
+            : data(other.data, mem), data_dirt(other.data_dirt), type(other.type), integer(0) {
+            copy_scalar_from(other);
+        }
 
         Value(Value&& other) noexcept
-            : data(std::move(other.data)), data_dirt(other.data_dirt), type(other.type), integer(other.integer) {
+            : data(std::move(other.data)), data_dirt(other.data_dirt), type(other.type), integer(0) {
+            copy_scalar_from(other);
             other.data_dirt = false;
             other.type = STRING;
+            other.integer = 0;
             other.data.clear();
         }
 
         Value(Value&& other, memory_resource* mem)
-            : data(std::move(other.data), mem), data_dirt(other.data_dirt), type(other.type), integer(other.integer) {
+            : data(std::move(other.data), mem), data_dirt(other.data_dirt), type(other.type), integer(0) {
+            copy_scalar_from(other);
             if (mem == other.data.get_allocator().resource()) {
-                other.data_dirt = true;
+                other.data_dirt = false;
+                other.type = STRING;
+                other.integer = 0;
                 other.data.clear();
             }
         }
@@ -115,7 +132,7 @@ export namespace alib6::data {
             data = other.data;
             data_dirt = other.data_dirt;
             type = other.type;
-            integer = other.integer;
+            copy_scalar_from(other);
             return *this;
         }
 
@@ -124,7 +141,7 @@ export namespace alib6::data {
             data = std::move(other.data);
             data_dirt = other.data_dirt;
             type = other.type;
-            integer = other.integer;
+            copy_scalar_from(other);
             return *this;
         }
 
@@ -348,7 +365,9 @@ export namespace alib6::data {
     using CacheValue = Value;
 
     /**
-     * @brief 现代化动态数据节点树 (代表 Null, Value, Object 或 Array)
+     * @brief Dynamic hierarchical data node tree (Null, Value, Object, Array) with full PMR propagation / 现代化动态数据节点树 (代表 Null, Value, Object 或 Array)
+     * @tparam ValueType Scalar leaf value type (default `Value`) / 标量叶子节点类型
+     * @note All child allocations (`Object`, `Array`, `Value`) share this node's `allocator`; cross-allocator move assignments deep-clone into `this->allocator` / 所有子节点共享本节点 `allocator`；跨内存池移动赋值会自动深拷贝至目标池
      */
     template<class ValueType = Value>
     struct BasicAData {
@@ -811,7 +830,11 @@ export namespace alib6::data {
         }
 
         /**
-         * @brief 根据 JSON Pointer (RFC 6901) 寻址节点指针 (未找到返回 nullptr)
+         * @brief Locate a descendant node via RFC 6901 JSON Pointer (returns nullptr if missing) / 根据 JSON Pointer (RFC 6901) 寻址节点指针 (未找到返回 nullptr)
+         * @param path RFC 6901 pointer string (empty returns `this`; non-empty must begin with `'/'`; supports `~0` -> `~` and `~1` -> `/`) / RFC 6901 指针路径
+         * @param invoke_err Report diagnostic via `err` when lookup fails / 寻址失败时是否向 `err` 报告
+         * @param err Error reporting sink / 错误传递包装器
+         * @return const BasicAData* Pointer to located node or nullptr / 命中的节点指针，未找到返回 nullptr
          */
         [[nodiscard]] const BasicAData* jump_ptr(std::string_view path, bool invoke_err = true, ErrorWrapper err = {}) const {
             if (path.empty()) return this;
@@ -820,18 +843,17 @@ export namespace alib6::data {
                 return nullptr;
             }
 
-            auto splits = alib6::str::split(path, '/');
-            std::span<std::string_view> main_span = splits;
-            main_span = main_span.subspan(1);
-
             const BasicAData* current = this;
-            usize index = 0;
             value_type val(allocator);
             pmr::string unescaped_key(allocator);
 
-            while (index < main_span.size()) {
-                std::string_view s = main_span[index];
-                ++index;
+            usize seg_start = 1;
+            while (seg_start <= path.size()) {
+                usize next_slash = path.find('/', seg_start);
+                std::string_view s = (next_slash == std::string_view::npos)
+                    ? path.substr(seg_start)
+                    : path.substr(seg_start, next_slash - seg_start);
+                seg_start = (next_slash == std::string_view::npos) ? (path.size() + 1) : (next_slash + 1);
                 val = s;
 
                 if (auto ss = val.template expect<i64>(); ss.second && current->is_array()) {
@@ -1115,36 +1137,38 @@ export namespace alib6::data {
             frames.emplace_back(Frame{this, false});
 
             while (!frames.empty()) {
-                Frame& d = frames.back();
-                if (d.current->is_object()) {
-                    auto& obj = d.current->object();
+                usize idx = frames.size() - 1;
+                BasicAData* cur = frames[idx].current;
+                if (cur->is_object()) {
+                    auto& obj = cur->object();
                     if (!obj.empty()) {
                         key_rms.clear();
-                        usize pop_p = frames.size() - 1;
+                        bool was_expanded = frames[idx].expanded;
                         for (auto mit : obj) {
                             if (fn(mit.second())) {
                                 key_rms.emplace_back(mit.first());
-                            } else {
-                                if (!d.expanded) frames.emplace_back(Frame{&mit.second(), false});
+                            } else if (!was_expanded) {
+                                frames.emplace_back(Frame{&mit.second(), false});
                             }
                         }
                         for (auto k : key_rms) {
                             obj.remove(k);
                         }
-                        if (!d.expanded) {
-                            if (fn(*d.current)) {
-                                d.current->set_null();
-                                frames.erase(frames.begin() + pop_p, frames.end());
+                        if (!was_expanded) {
+                            if (fn(*cur)) {
+                                cur->set_null();
+                                frames.erase(frames.begin() + static_cast<ptrdiff_t>(idx), frames.end());
+                                continue;
                             }
-                            d.expanded = true;
+                            frames[idx].expanded = true;
                             continue;
                         }
                     }
                 }
 
                 if constexpr (PruneArray) {
-                    if (d.current->is_array()) {
-                        auto& arr = d.current->array();
+                    if (cur->is_array()) {
+                        auto& arr = cur->array();
                         if (!arr.empty()) {
                             for (auto it = arr.values.begin(); it != arr.values.end();) {
                                 if (fn(*it)) {
@@ -1153,23 +1177,23 @@ export namespace alib6::data {
                                     ++it;
                                 }
                             }
-                            if (!d.expanded) {
-                                if (fn(*d.current)) {
-                                    d.current->set_null();
+                            if (!frames[idx].expanded) {
+                                if (fn(*cur)) {
+                                    cur->set_null();
                                     frames.pop_back();
-                                } else {
-                                    for (auto& i : arr.values) {
-                                        frames.emplace_back(Frame{&i, false});
-                                    }
+                                    continue;
                                 }
-                                d.expanded = true;
+                                for (auto& i : arr.values) {
+                                    frames.emplace_back(Frame{&i, false});
+                                }
+                                frames[idx].expanded = true;
                                 continue;
                             }
                         }
                     }
                 }
-                if (fn(*d.current)) {
-                    d.current->set_null();
+                if (fn(*cur)) {
+                    cur->set_null();
                 }
                 frames.pop_back();
             }

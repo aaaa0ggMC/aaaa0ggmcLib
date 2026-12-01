@@ -3,7 +3,7 @@
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
  * @brief Lightweight assertion/panic helpers with optional stack traces for quick error checks. / 目标是提供简单可用的错误判断，适合我这种一般不调试的人
  * @version 5.0
- * @date 2026/10/26
+ * @date 2026/12/01
  * 
  * @copyright Copyright(c)2025 aaaa0ggmc
  * 
@@ -59,6 +59,7 @@ constexpr const char * alib_g3_internal_vpanic_if_fmt = "\nCondition: {}";
 #ifndef ADEBUG_INTERNAL_PANIC_ABORT
 #ifdef ALIB5_PANIC_USE_EXCEPTION
 #include <exception>
+#include <stdexcept>
 #define ADEBUG_INTERNAL_PANIC_ABORT throw std::runtime_error(final_str)
 #else
 #define ADEBUG_INTERNAL_PANIC_ABORT std::abort() 
@@ -119,12 +120,26 @@ namespace alib5{
     };
 
 
+    /**
+     * @brief Format a runtime format string with `std::vformat` and abort/throw via `detail::internal_panic`. / 使用 `std::vformat` 格式化动态格式串并触发 panic（中止或抛出异常）。
+     * @tparam Args Format argument types. / 格式化参数类型包。
+     * @param fmt Runtime format string view. / 运行期格式字符串视图。
+     * @param source Call-site source location. / 调用点源码位置。
+     * @param args Arguments forwarded to `std::make_format_args`. / 格式化参数列表。
+     */
     template<class... Args> inline void VPanicf(std::string_view fmt,
         std::source_location source,Args&&...args){
         std::string message = std::vformat(fmt,std::make_format_args(args...));
         detail::internal_panic(message,source);
     }
 
+    /**
+     * @brief Format a compile-time checked `std::format_string` and abort/throw via `detail::internal_panic`. / 格式化编译期检查的 `std::format_string` 并触发 panic。
+     * @tparam Args Format argument types. / 格式化参数类型包。
+     * @param fmt Compile-time format string. / 编译期格式串。
+     * @param source Call-site source location. / 调用点源码位置。
+     * @param args Arguments forwarded to `std::format`. / 格式化参数列表。
+     */
     template<class... Args> inline void Panicf(const std::format_string<Args...> & fmt,
         std::source_location source,Args&&...args){
         std::string message = std::format(fmt,std::forward<Args>(args)...);
@@ -132,6 +147,12 @@ namespace alib5{
     }
 
 
+    /**
+     * @brief Format a single value with `"{}"` and trigger panic with captured call-site location. / 将单个参数按 `"{}"` 格式化并附带调用点位置触发 panic。
+     * @tparam Arg Formattable argument type. / 可格式化参数类型。
+     * @param arg Value or message to report. / 待报告的消息或值。
+     * @param source Call-site source location (defaults to `std::source_location::current()`). / 调用点源码位置。
+     */
     template<class Arg> inline void Panic(Arg && arg,
         // 为了保证顶层只有两个栈空间从而能简化顶层stack
         std::source_location source = std::source_location::current()){
@@ -140,8 +161,9 @@ namespace alib5{
     }
 
     /**
-     * @brief 带源码位置捕获的格式化字符串封装（alib6 core:debug 回移）。
-     * @details 允许在普通函数调用中无需宏即可捕获调用点的文件名与行号。
+     * @brief Compile-time format string bundled with its automatically captured `std::source_location` (alib6 `core:debug` backport). / 带源码位置自动捕获的编译期格式化字符串封装（alib6 `core:debug` 回移）。
+     * @details Allows ordinary function calls to capture the caller's file and line without macros. / 允许在普通函数调用中无需宏即可捕获调用点的文件名与行号。
+     * @tparam Args Format argument types validated against `fmt`. / 格式参数类型包。
      * @par Original Comment (alib6):
      * 带源码位置捕获的格式化字符串封装（允许在函数调用时无宏捕获 source_location）
      * @note alib5 既有 `panic` / `panicf` / `vpanicf` **宏** 与之同名：函数形态的同名
@@ -150,9 +172,17 @@ namespace alib5{
      */
     template<class... Args>
     struct PanicFormat {
+        /// @brief Compile-time validated format string. / 编译期校验的格式化字符串。
         std::format_string<Args...> fmt;
+        /// @brief Automatically captured call-site source location. / 自动捕获的调用点源码位置。
         std::source_location loc;
 
+        /**
+         * @brief Consteval constructor capturing @p loc at the call site. / 编译期构造函数，在调用点捕获源码位置 @p loc。
+         * @tparam Str String literal / string type convertible to `std::format_string<Args...>`. / 可构造 `std::format_string<Args...>` 的字符串类型。
+         * @param str Format string literal. / 格式字符串字面量。
+         * @param loc Automatically captured source location. / 自动捕获的源码位置。
+         */
         template<class Str>
             requires std::constructible_from<std::format_string<Args...>, const Str&>
         consteval PanicFormat(const Str& str, std::source_location loc = std::source_location::current()) noexcept
@@ -162,29 +192,29 @@ namespace alib5{
 
 #ifndef ADEBUG_DISABLE_TOOLKIT_MACROS
 #define panic(ARG) alib5::Panic(ARG,std::source_location::current())
-#define panicf(STR,...) alib5::Panicf(STR,std::source_location::current(),##__VA_ARGS__)
-#define vpanicf(STR,...) alib5::VPanicf(STR,std::source_location::current(),##__VA_ARGS__)
+#define panicf(STR,...) alib5::Panicf(STR,std::source_location::current() __VA_OPT__(,) __VA_ARGS__)
+#define vpanicf(STR,...) alib5::VPanicf(STR,std::source_location::current() __VA_OPT__(,) __VA_ARGS__)
 
 #ifndef ADEBUG_DISABLE_PASS_CONDITION_STRING
-#define vpanicf_if(COND,STR,...) do {if(COND){std::string vfmt = (STR);vfmt += alib_g3_internal_vpanic_if_fmt;vpanicf(vfmt,__VA_ARGS__,#COND);}} while(0)
+#define vpanicf_if(COND,STR,...) do {if(COND){std::string vfmt = (STR);vfmt += alib_g3_internal_vpanic_if_fmt;vpanicf(vfmt __VA_OPT__(,) __VA_ARGS__,#COND);}} while(0)
 #define panic_if(COND,ARG) do {if(COND){panicf(alib_g3_internal_panic_if_fmt,ARG,#COND);}} while(0)
-#define panicf_if(COND,STR,...) do {if(COND){panicf(STR,__VA_ARGS__,#COND);}} while(0)
+#define panicf_if(COND,STR,...) do {if(COND){panicf(STR "\nCondition: {}" __VA_OPT__(,) __VA_ARGS__,#COND);}} while(0)
 #else
-#define vpanicf_if(COND,STR,...) do {if(COND){vpanicf(STR,__VA_ARGS__);}} while(0)
+#define vpanicf_if(COND,STR,...) do {if(COND){vpanicf(STR __VA_OPT__(,) __VA_ARGS__);}} while(0)
 #define panic_if(COND,ARG) do {if(COND){panic(ARG);}} while(0)
-#define panicf_if(COND,STR,...) do {if(COND){panicf(STR,__VA_ARGS__);}} while(0);
+#define panicf_if(COND,STR,...) do {if(COND){panicf(STR __VA_OPT__(,) __VA_ARGS__);}} while(0)
 #endif
 
 #ifdef NDEBUG
 /// Note that the expression you input must have no side-effects!
 #define panic_debug(will_be_removed_in_release_mode_cond,ARG)
-#define panicf_debug(will_be_removed_in_release_mode_cond,ARG,...)
-#define vpanicf_debug(will_be_removed_in_release_mode_cond,ARG,...)
+#define panicf_debug(will_be_removed_in_release_mode_cond,STR,...)
+#define vpanicf_debug(will_be_removed_in_release_mode_cond,STR,...)
 #else
 /// Note that the expression you input must have no side-effects!
 #define panic_debug(will_be_removed_in_release_mode_cond,ARG) panic_if(will_be_removed_in_release_mode_cond,ARG)
-#define panicf_debug(will_be_removed_in_release_mode_cond,STR,...) panicf_if(will_be_removed_in_release_mode_cond,STR,__VA_ARGS__)
-#define vpanicf_debug(will_be_removed_in_release_mode_cond,STR,...) vpanicf_if(will_be_removed_in_release_mode_cond,STR,__VA_ARGS__)
+#define panicf_debug(will_be_removed_in_release_mode_cond,STR,...) panicf_if(will_be_removed_in_release_mode_cond,STR __VA_OPT__(,) __VA_ARGS__)
+#define vpanicf_debug(will_be_removed_in_release_mode_cond,STR,...) vpanicf_if(will_be_removed_in_release_mode_cond,STR __VA_OPT__(,) __VA_ARGS__)
 #endif
 #endif
 

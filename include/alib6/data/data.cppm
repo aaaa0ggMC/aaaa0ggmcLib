@@ -1,7 +1,7 @@
 /**
  * @file data.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief alib6 动态数据结构子系统聚合导出模块 (alib6.data)
+ * @brief Aggregate module exporting the alib6.data subsystem / alib6 动态数据结构子系统聚合导出模块 (alib6.data)
  * @version 6.0
  * @date 2026-08-26
  * 

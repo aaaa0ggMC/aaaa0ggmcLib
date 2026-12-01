@@ -1,9 +1,14 @@
+/**
+ * @file mainp_table.cpp
+ * @brief Legacy `log_table` stream manipulator UTF-8 width calculation and border preset definitions. / 传统 `log_table` 流式表格操纵器的 UTF-8 宽度计算与边框预设实现。
+ */
 #include <alib5/compact/manip_table.h>
 #include <alib5/compact/manip_table_impl.h>
 
 using namespace alib5;
 using namespace alib5::detail;
 
+/// @brief Internal UTF-8 terminal display-width calculator for legacy `log_table`. / 传统 `log_table` 使用的内部 UTF-8 终端视觉宽度计算器。
 class Utf8Toolkit {
 public:
     static size_t get_display_width(std::string_view sv) {

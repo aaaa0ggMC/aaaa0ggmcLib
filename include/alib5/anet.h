@@ -1,7 +1,7 @@
 /**
  * @file anet.h
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 网络相关
+ * @brief Aggregate header for networking utilities (TCP/UDP client interfaces). / 网络模块聚合头（包含客户端接口）。
  * @version 5.0
  * @date 2026-06-20
  * 

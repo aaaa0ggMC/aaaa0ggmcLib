@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "pmr_tracker.h"
 #include <vector>
 #include <string>
 #include <algorithm>
@@ -109,4 +110,49 @@ TEST(AlgoTest, SearchingAlgorithmsPlainAndKMP) {
 
     // 3. Not found
     EXPECT_EQ(alib6::algo::kmp_search(text, "NOT_IN_TEXT"), std::string_view::npos);
+}
+
+TEST(AlgoTest, SortingEdgeCasesEmptySingleTwoElements) {
+    auto check_edges = [&](auto sort_fn) {
+        std::vector<int> empty;
+        sort_fn(empty);
+        EXPECT_TRUE(empty.empty());
+
+        std::vector<int> single = {42};
+        sort_fn(single);
+        EXPECT_EQ(single, (std::vector<int>{42}));
+
+        std::vector<int> two = {2, 1};
+        sort_fn(two);
+        EXPECT_EQ(two, (std::vector<int>{1, 2}));
+    };
+
+    check_edges([](auto& v) { alib6::algo::bubble_sort(v); });
+    check_edges([](auto& v) { alib6::algo::cocktail_sort(v); });
+    check_edges([](auto& v) { alib6::algo::comb_sort(v); });
+    check_edges([](auto& v) { alib6::algo::gnome_sort(v); });
+    check_edges([](auto& v) { alib6::algo::insertion_sort(v); });
+    check_edges([](auto& v) { alib6::algo::odd_even_sort(v); });
+    check_edges([](auto& v) { alib6::algo::selection_sort(v); });
+    check_edges([](auto& v) { alib6::algo::shell_sort(v); });
+    check_edges([](auto& v) { alib6::algo::quick_sort(v); });
+}
+
+TEST(AlgoTest, PMRMemoryIsolationAndLeakCheck) {
+    alib6::test::CountingMemoryResource tracker;
+    const std::string long_pattern = "ABCDABCDABCDABCDABCDABCDABCDABCDABCDABD";
+    const std::string text = "XYZ_ABCDABCDABCDABCDABCDABCDABCDABCDABCDABD_TAIL";
+
+    {
+        alib6::algo::KmpContext<std::string::const_iterator> ctx(
+            long_pattern.begin(), long_pattern.end(), &tracker);
+        EXPECT_GT(tracker.allocated_bytes(), 0u);
+
+        auto it = alib6::algo::kmp_search(text.begin(), text.end(), ctx);
+        ASSERT_NE(it, text.end());
+        EXPECT_EQ(std::distance(text.begin(), it), 4);
+    }
+
+    EXPECT_FALSE(tracker.has_leak());
+    EXPECT_EQ(tracker.live_bytes(), 0u);
 }

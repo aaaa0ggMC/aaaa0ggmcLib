@@ -1,7 +1,7 @@
 /**
  * @file msg.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 日志消息载体结构体 (按消息分发、static thread_local 组合缓冲、PMR 内存与 100% Move 语义)
+ * @brief Move-only PMR LogMsg carrier with vDSO coarse-clock timing and consumer-thread TLS composition / 日志消息载体结构体 (alib6.log:msg)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -118,7 +118,43 @@ export namespace alib6::log {
         }
 
         /**
-         * @brief 生产者阶段填充耗时与线程 ID
+         * @brief Read monotonic coarse clock in nanoseconds / 返回单调粗粒度时钟纳秒数
+         * @return u64 Monotonic timestamp in nanoseconds / 单调时钟纳秒数
+         * @note On Linux, reads `CLOCK_MONOTONIC_COARSE` via vDSO (zero syscall overhead, kernel tick granularity ~1-4ms); falls back to `std::chrono::steady_clock::now()` on other platforms / Linux 下走 vDSO 读取 `CLOCK_MONOTONIC_COARSE`（零系统调用开销，内核 tick 粒度）；其他平台回退至 `steady_clock`
+         */
+        [[nodiscard]] static inline u64 now_coarse_ns() noexcept {
+            #ifdef __linux__
+            std::timespec ts{};
+            ::clock_gettime(CLOCK_MONOTONIC_COARSE, &ts);
+            return static_cast<u64>(ts.tv_sec) * 1'000'000'000ULL + static_cast<u64>(ts.tv_nsec);
+            #else
+            return static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()
+            ).count());
+            #endif
+        }
+
+        /**
+         * @brief Populate relative coarse timestamp (`now_coarse_ns()`) and cached TLS thread ID on producer side / 生产者阶段填充粗粒度耗时与线程 ID (零系统调用快速路径)
+         * @param start_ns Logger startup timestamp from `now_coarse_ns()` / Logger 启动时刻的粗粒度纳秒时间戳
+         */
+        void build_on_producer(u64 start_ns) noexcept {
+            if (cfg.disable_extra_information) return;
+
+            if (cfg.gen_thread_id) {
+                thread_local static const u64 cached_tid = static_cast<u64>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
+                thread_id = cached_tid;
+            }
+
+            if (cfg.gen_time) {
+                u64 now_ns = now_coarse_ns();
+                timestamp = static_cast<double>(now_ns >= start_ns ? (now_ns - start_ns) : 0) / 1'000'000.0;
+            }
+        }
+
+        /**
+         * @brief Populate relative timestamp using `steady_clock::time_point` on producer side / 生产者阶段填充耗时与线程 ID (兼容 steady_clock::time_point)
+         * @param start_tp Reference steady_clock time point / 基准 steady_clock 时间点
          */
         void build_on_producer(std::chrono::steady_clock::time_point start_tp) noexcept {
             if (cfg.disable_extra_information) return;
@@ -136,12 +172,13 @@ export namespace alib6::log {
         }
 
         /**
-         * @brief 消费者阶段构建日期字符串
+         * @brief Format wall-clock date string on consumer thread into TLS `sdate()` buffer (cached per second using `CLOCK_REALTIME_COARSE` on Linux) / 消费者阶段构建日期字符串（按秒缓存，Linux 使用 `CLOCK_REALTIME_COARSE`）
          */
         void build_on_consumer();
 
         /**
-         * @brief 生成组合文本 (懒加载模式，同一消息首个 target 触发构建后直接复用)
+         * @brief Compose formatted log line lazily into TLS `scomposed()` buffer / 生成组合文本 (懒加载模式，同一消息首个 target 触发构建后直接复用)
+         * @return std::string_view View over composed line (when `cfg.disable_extra_information` is true, appends `'\n'` to `body` and returns `body`) / 组合后的日志行视图
          */
         std::string_view gen_composed();
 

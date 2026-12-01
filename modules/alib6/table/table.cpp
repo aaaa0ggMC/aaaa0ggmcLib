@@ -1,7 +1,7 @@
 /**
  * @file table.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 现代化表格生成与排版引擎实现 (alib6.table)
+ * @brief Implementation of UTF-8 display-width measurement, TableConfig presets, and row/column swapping / 现代化表格生成与排版引擎实现 (alib6.table)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -59,16 +59,28 @@ namespace alib6::table {
         static u32 decode_utf8(const unsigned char*& p, const unsigned char* end) noexcept {
             unsigned char c = *p++;
             if (c < 0x80) return c;
-            if ((c & 0xE0) == 0xC0 && p < end) return ((c & 0x1F) << 6) | (*p++ & 0x3F);
-            if ((c & 0xF0) == 0xE0 && p + 1 < end) {
-                u32 res = ((c & 0x0F) << 12) | ((p[0] & 0x3F) << 6) | (p[1] & 0x3F);
-                p += 2;
-                return res;
+            if ((c & 0xE0) == 0xC0) {
+                if (p < end && (p[0] & 0xC0) == 0x80) {
+                    u32 res = ((c & 0x1F) << 6) | (*p++ & 0x3F);
+                    return res >= 0x80 ? res : 0xFFFD;
+                }
+                return 0xFFFD;
             }
-            if ((c & 0xF8) == 0xF0 && p + 2 < end) {
-                u32 res = ((c & 0x07) << 18) | ((p[0] & 0x3F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F);
-                p += 3;
-                return res;
+            if ((c & 0xF0) == 0xE0) {
+                if (p + 1 < end && (p[0] & 0xC0) == 0x80 && (p[1] & 0xC0) == 0x80) {
+                    u32 res = ((c & 0x0F) << 12) | ((p[0] & 0x3F) << 6) | (p[1] & 0x3F);
+                    p += 2;
+                    return (res >= 0x800 && !(res >= 0xD800 && res <= 0xDFFF)) ? res : 0xFFFD;
+                }
+                return 0xFFFD;
+            }
+            if ((c & 0xF8) == 0xF0) {
+                if (p + 2 < end && (p[0] & 0xC0) == 0x80 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) {
+                    u32 res = ((c & 0x07) << 18) | ((p[0] & 0x3F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F);
+                    p += 3;
+                    return (res >= 0x10000 && res <= 0x10FFFF) ? res : 0xFFFD;
+                }
+                return 0xFFFD;
             }
             return 0xFFFD;
         }

@@ -3,7 +3,7 @@
  * @brief Standard arithmetic operators and context factory for the evaluation engine.
  * 为求值引擎提供加减乘除四则运算符与上下文/执行器工厂。
  * @author aaaa0ggmc
- * @date 2026/06/18
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -22,7 +22,7 @@
 
 namespace alib5::eval::math{
     /**
-     * @brief Construct an empty evaluation context for the given value type.
+     * @brief Construct an empty evaluation context for the given value type. / 为给定值类型构造空的求值上下文。
      *
      * The caller must ensure the value type supports the common arithmetic
      * operations registered later by get_executor.
@@ -30,9 +30,9 @@ namespace alib5::eval::math{
      * @par Original Comment:
      * 这里你需要自行保证value type支持常见的数学操作
      *
-     * @tparam ValueType Numeric value type satisfying IsValueType.
-     * @param allocator PMR memory resource used by the context.
-     * @return A new Context bound to the given allocator.
+     * @tparam ValueType Numeric value type satisfying IsValueType (defaults to `double`). / 满足 `IsValueType` 的数值类型（默认 `double`）。
+     * @param allocator PMR memory resource used by the context (defaults to `ALIB5_DEFAULT_MEMORY_RESOURCE`). / 上下文使用的 PMR 内存资源。
+     * @return A new Context bound to the given allocator. / 绑定到指定分配器的新 Context。
      */
     template<IsValueType ValueType = double >
     inline Context<ValueType> get_context(std::pmr::memory_resource * allocator = ALIB5_DEFAULT_MEMORY_RESOURCE){
@@ -41,7 +41,7 @@ namespace alib5::eval::math{
     }
 
     /**
-     * @brief Build an executor preloaded with +, -, *, / operators and swap/append policies.
+     * @brief Build an executor preloaded with `+`, `-`, `*`, `/` operators and swap/append policies. / 构建预注册四则运算符（`+`、`-`、`*`、`/`）及其交换/追加策略的执行器。
      *
      * Registers reduction operators for the four arithmetic operations then tunes
      * their swap strategies and appendability (commutative ops fully swappable
@@ -51,9 +51,9 @@ namespace alib5::eval::math{
      * @par Original Comment:
      * 进行一些额外设置
      *
-     * @tparam ValueType Numeric value type satisfying IsValueType.
-     * @param ctx Context the executor will be bound to.
-     * @return An Executor configured with standard arithmetic operators.
+     * @tparam ValueType Numeric value type satisfying IsValueType (defaults to `double`). / 满足 `IsValueType` 的数值类型（默认 `double`）。
+     * @param ctx Context the executor will be bound to (must outlive the returned Executor). / 执行器绑定的上下文（生命周期需覆盖返回的 Executor）。
+     * @return An Executor configured with standard arithmetic operators. / 已配置四则运算符的执行器。
      */
     template<IsValueType ValueType = double >
     inline Executor<ValueType> get_executor(Context<ValueType> & ctx){
@@ -92,7 +92,7 @@ namespace alib5::eval::math{
     }
 
     /**
-     * @brief Generate binary operators combining two Symbols into an Expression.
+     * @brief Generate binary operators (`+`, `-`, `*`, `/`) combining two Symbols into an Expression. / 生成将两个 Symbol 组合为 Expression 的二元算术运算符（`+`、`-`、`*`、`/`）。
      *
      * @par Original Comment:
      * 这个是两个symbol产生expression
@@ -109,7 +109,7 @@ namespace alib5::eval::math{
     #undef GEN_OP
 
     /**
-     * @brief Generate operators appending a Symbol or a raw value to an Expression.
+     * @brief Generate operators appending a Symbol or a convertible literal value to an Expression. / 生成向 Expression 右侧追加 Symbol 或可转换数值的算术运算符。
      *
      * @par Original Comment:
      * 这个是expression和symbol直接接入数值到expression后面
@@ -132,7 +132,7 @@ namespace alib5::eval::math{
     #undef GEN_OP
 
     /**
-     * @brief Generate operators prepending a Symbol or a raw value to an Expression.
+     * @brief Generate operators prepending a Symbol or a convertible literal value to an Expression. / 生成向 Expression 左侧前置 Symbol 或可转换数值的算术运算符。
      *
      * @par Original Comment:
      * 反过来也是直接操作?
@@ -155,7 +155,7 @@ namespace alib5::eval::math{
     #undef GEN_OP
 
     /**
-     * @brief Generate operators merging two Expressions via the arithmetic operation.
+     * @brief Generate operators merging two Expressions via the arithmetic operation. / 生成合并两个 Expression 的二元算术运算符。
      *
      * Both expressions share the same context cacheline, so the merge mutates the
      * surviving expression in place.
@@ -165,13 +165,7 @@ namespace alib5::eval::math{
      */
     #define GEN_OP(S,ROP,OP,ID)\
     template<class ValueType>\
-    Expression<ValueType> operator OP (Expression<ValueType> lhs,Expression<ValueType> rhs){\
-        [[unlikely]] panic_if(&(lhs.ctx) != &(rhs.ctx),"Context not match!");\
-        lhs.merge(rhs,ID);\
-        return lhs;\
-    }\
-    template<class ValueType>\
-    Expression<ValueType> operator OP (Expression<ValueType> lhs,Expression<ValueType> && rhs){\
+    Expression<ValueType> operator OP (Expression<ValueType> lhs,const Expression<ValueType> & rhs){\
         [[unlikely]] panic_if(&(lhs.ctx) != &(rhs.ctx),"Context not match!");\
         lhs.merge(rhs,ID);\
         return lhs;\

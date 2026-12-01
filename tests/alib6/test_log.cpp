@@ -323,3 +323,40 @@ TEST(LogTest, PMRMemoryIsolationAndLeakCheck) {
     EXPECT_FALSE(tracker.has_leak());
     EXPECT_EQ(tracker.live_bytes(), 0);
 }
+
+TEST(LogTest, FastfmtBoolMonostateAndOmitOverflowSafe) {
+    using namespace alib6::log;
+    Logger logger;
+    auto target = logger.append_mod<TestStringTarget>("str_out");
+    LogFactory fac(logger, "stage3");
+
+    std::pmr::string buf;
+    write_to_log(buf, std::pair<bool, bool>{true, false});
+    EXPECT_EQ(buf, "(true, false)");
+    buf.clear();
+
+    std::variant<std::monostate, bool, int> v{std::monostate{}};
+    write_to_log(buf, v);
+    EXPECT_EQ(buf, "monostate");
+    buf.clear();
+
+    v = true;
+    write_to_log(buf, v);
+    EXPECT_EQ(buf, "true");
+    buf.clear();
+
+    fac << log_omit(std::string_view("abcdefghij"), 4) << endlog;
+    fac << log_omit(std::string_view("no_overflow"), std::numeric_limits<std::size_t>::max() - 2) << endlog;
+
+    log_rate::Info rate_info;
+    rate_info.set_type(log_rate::Info::Rate).set_rate(1.0);
+    fac << log_rate(rate_info) << "rate-first" << endlog;
+    fac << log_rate(rate_info) << "rate-dropped" << endlog;
+
+    logger.flush();
+    std::lock_guard<std::mutex> lk(target->mtx);
+    ASSERT_EQ(target->records.size(), 3u);
+    EXPECT_NE(target->records[0].find("abcd...[+6 bytes]"), std::string::npos);
+    EXPECT_NE(target->records[1].find("no_overflow"), std::string::npos);
+    EXPECT_NE(target->records[2].find("rate-first"), std::string::npos);
+}

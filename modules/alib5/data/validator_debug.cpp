@@ -1,7 +1,12 @@
+/**
+ * @file validator_debug.cpp
+ * @brief Debug pretty-printer for `Validator::Node` schema trees. / `Validator::Node` Schema 树调试打印工具。
+ */
 #include <alib5/adata.h>
 
 using namespace alib5;
 
+/// @brief Map `TypeRestrict` enum value to a human-readable label. / 将 `TypeRestrict` 枚举转为可读名称。
 static std::string type_restrict_to_string(Validator::Node::TypeRestrict t) {
     switch (t) {
         case Validator::Node::RNone:   return "None";
@@ -62,12 +67,6 @@ void debug::print_validator(const Validator::Node& node, int depth, const std::s
 
     // 4. 打印默认值 (Default Value)
     if (node.default_value.has_value()) {
-        // 注意：这里假设 AData 可以被序列化为字符串
-        // 如果 AData 是复杂对象，你可能需要调用 d.to_json() 或 d.to_string()
-        // 这里只是示意：
-        // std::string def_str = "TODO: AData_to_String"; 
-        // def_str = node.default_value->to_string(); // <--- 替换为你实际的API
-        
         std::cout << indent << "  |-- Default: " << node.default_value->str() << "\n";
     }
 

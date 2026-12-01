@@ -20,20 +20,21 @@
 namespace alib5::detail {
     
     /**
-     * @brief Loads data from an AData structure into a C++ object.
+     * @brief Loads data from an AData structure into a C++ object. / 从 AData 节点反序列化填充 C++ 对象。
      * 
      * \par Original Comment
      * English: Load from data.
      * Chinese: 从数据中加载
      * 
-     * @tparam cfg Configuration struct for conversion.
-     * @tparam N Number of annotations.
-     * @tparam annotations Compile-time array of meta annotations.
-     * @tparam LoggerType Type of the debug logger.
-     * @tparam InT Type of the data object to be filled.
-     * @param fill_data The data object to be populated.
-     * @param root The source AData node.
-     * @param debug_logger Optional logger for debugging.
+     * @tparam cfg Configuration struct for conversion. / 转换配置。
+     * @tparam N Number of annotations. / 注解数量。
+     * @tparam annotations Compile-time array of meta annotations. / 编译期注解数组。
+     * @tparam LoggerType Type of the debug logger. / 调试日志类型。
+     * @tparam InT Type of the data object to be filled. / 目标填充对象类型。
+     * @tparam Data AData-compatible node type. / AData 节点类型。
+     * @param fill_data The data object to be populated. / 待填充的目标对象。
+     * @param root The source AData node. / 源 AData 节点。
+     * @param debug_logger Optional logger for debugging. / 可选调试日志器。
      */
     template<
         FromADataConfig cfg = default_from_adata_config,
@@ -112,16 +113,16 @@ namespace alib5::detail {
             fill_data.clear();
             using key_t = typename InT::key_type;
             for(auto proxy : root.object()) {
-                typename InT::mapped_type value{};
-                _from_adata<cfg>(value, proxy.second(), debug_logger);
-                if constexpr(requires { key_t(std::string_view(proxy.first()), fill_data.get_allocator()); }) {
-                    fill_data.emplace(
-                        key_t(std::string_view(proxy.first()), fill_data.get_allocator()),
-                        std::move(value)
-                    );
-                } else {
-                    fill_data.emplace(key_t(std::string_view(proxy.first())), std::move(value));
-                }
+            typename InT::mapped_type value{};
+            _from_adata<cfg>(value, proxy.second(), debug_logger);
+            if constexpr(requires { key_t(std::string_view(proxy.first()), fill_data.get_allocator()); }) {
+                fill_data.emplace(
+                    key_t(std::string_view(proxy.first()), fill_data.get_allocator()),
+                    std::move(value)
+                );
+            } else {
+                fill_data.emplace(key_t(std::string_view(proxy.first())), std::move(value));
+            }
             }
         } else if constexpr(
             requires {

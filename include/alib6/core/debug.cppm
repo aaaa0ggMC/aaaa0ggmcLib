@@ -1,7 +1,7 @@
 /**
  * @file debug.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 调试、轻量断言与 Panic 支持 (现代 C++23 / 模块化迁移)
+ * @brief Debugging, source-location-capturing PanicFormat, and panic primitives / 调试、轻量断言与无宏源码位置捕获 Panic 支持
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -25,33 +25,26 @@ namespace alib6::detail {
      */
     inline std::string simplify_stacktrace(const std::stacktrace& st) {
         std::string ret;
-        constexpr usize skipc = 2; // 跳过 panic 本身的两层内部栈
-        usize index = 0;
+        usize printed_index = 0;
 
         for (const auto& entry : st) {
-            if (index < skipc) {
-                ++index;
-                continue;
-            }
             if (entry.source_file().empty() && entry.source_line() == 0) {
-                ++index;
                 continue;
             }
 
             if (entry.source_file().find(ALIB6_TRACE_SKIP_PROMPT) != std::string_view::npos) {
-                ++index;
                 continue;
             }
 
             std::format_to(
                 std::back_inserter(ret),
                 "  {}# {}:{} at {}\n",
-                index - skipc,
+                printed_index,
                 entry.source_file(),
                 entry.source_line(),
                 entry.description()
             );
-            ++index;
+            ++printed_index;
         }
         return ret;
     }
@@ -65,7 +58,7 @@ namespace alib6::detail {
         const std::source_location& sl = std::source_location::current()
     ) {
 #if defined(__cpp_lib_stacktrace) && !defined(ALIB6_FLAG_NO_STACKTRACE)
-        std::string trace = simplify_stacktrace(std::stacktrace::current(1));
+        std::string trace = simplify_stacktrace(std::stacktrace::current(2));
 #else
         std::string_view trace = "<Stacktrace Disabled>";
 #endif
@@ -89,8 +82,8 @@ Stack    :
         );
 
 #ifndef ALIB6_FLAG_NO_DEBUG_OUTPUT
-        // 使用 std::println 保证单次原子输出，避免多线程输出交织撕裂
-        std::println(stderr, "{}", final_str);
+        // 使用 std::print 保证单次原子输出，避免多线程输出交织撕裂且不附加多余空行
+        std::print(stderr, "{}", final_str);
 #endif
 
 #if defined(ALIB6_FLAG_USE_EXCEPTIONS)
@@ -105,7 +98,8 @@ Stack    :
 export namespace alib6 {
 
     /**
-     * @brief 带源码位置捕获的格式化字符串封装（允许在函数调用时无宏捕获 source_location）
+     * @brief Compile-time format string wrapper that captures caller std::source_location / 带源码位置捕获的格式化字符串封装（无需宏即可捕获调用点）
+     * @tparam Args Format argument types / 格式化参数类型包
      */
     template<class... Args>
     struct PanicFormat {
@@ -119,7 +113,9 @@ export namespace alib6 {
     };
 
     /**
-     * @brief 触发 Panic（单参数 / 纯文本）
+     * @brief Trigger panic with a plain message / 触发 Panic（纯文本消息）
+     * @param msg Diagnostic message / 诊断信息
+     * @param loc Caller source location (captured automatically) / 调用点源码位置
      */
     [[noreturn]] inline void panic(
         std::string_view msg,
@@ -129,8 +125,11 @@ export namespace alib6 {
     }
 
     /**
-     * @brief 触发 Panic（std::format 格式化）
-     * @note 借助 PanicFormat，无需任何宏包装即可自动捕获调用点源码文件名与行号
+     * @brief Trigger formatted panic using std::format / 触发格式化 Panic（自动捕获调用点源码位置）
+     * @tparam Args Format argument types / 格式化参数类型包
+     * @param fmt Compile-time checked format string with captured source_location / 编译期格式串与位置封装
+     * @param args Format arguments / 格式化参数
+     * @note Throws std::runtime_error when ALIB6_FLAG_USE_EXCEPTIONS is active, otherwise calls std::abort() / 开启异常时抛出 std::runtime_error，否则调用 std::abort()
      */
     template<class... Args>
     [[noreturn]] void panicf(
@@ -142,7 +141,11 @@ export namespace alib6 {
     }
 
     /**
-     * @brief 动态运行时格式串 panic（类似 vformat）
+     * @brief Trigger panic with a runtime format string (vformat style) / 动态运行时格式串 Panic（类似 vformat）
+     * @tparam Args Format argument types / 格式化参数类型包
+     * @param fmt Runtime format string / 运行时格式串
+     * @param loc Source location to report / 报告的源码位置
+     * @param args Format arguments / 格式化参数
      */
     template<class... Args>
     [[noreturn]] void vpanicf(

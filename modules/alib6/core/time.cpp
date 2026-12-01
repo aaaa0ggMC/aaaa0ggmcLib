@@ -1,7 +1,7 @@
 /**
  * @file time.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 时间格式化与耗时度量实现
+ * @brief Implementation of local time formatting, adaptive unit scaling, and duration display / 时间格式化与耗时度量实现 (alib6.core)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -24,6 +24,7 @@ namespace alib6::time {
 
     pmr::string get_time(memory_resource* mem) {
         pmr::string buffer(mem);
+        buffer.reserve(19);
         std::time_t rawtime;
         struct std::tm ptminfo{};
         std::time(&rawtime);
@@ -48,12 +49,16 @@ namespace alib6::time {
     }
 
     std::pair<double, std::string_view> normalize_elapse(double t_ms) noexcept {
+        if (t_ms == 0.0 || !std::isfinite(t_ms)) {
+            return {t_ms, normalize_elapse_movers[normalize_elapse_ms_index]};
+        }
         usize mindex = normalize_elapse_ms_index;
         while (mindex > 0 && mindex < (normalize_elapse_movers.size() - 1)) {
-            if (t_ms < 1.0) {
+            double abs_val = std::abs(t_ms);
+            if (abs_val < 1.0) {
                 mindex += 1;
                 t_ms *= 1000.0;
-            } else if (t_ms >= 1000.0) {
+            } else if (abs_val >= 1000.0) {
                 mindex -= 1;
                 t_ms /= 1000.0;
             } else {

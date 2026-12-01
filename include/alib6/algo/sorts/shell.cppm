@@ -1,7 +1,7 @@
 /**
  * @file shell.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 希尔排序 (alib6.algo:sort.shell)
+ * @brief Shell sort (gap sequence n/2, n/4, ..., 1) / 希尔排序 (alib6.algo:sort.shell)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -19,6 +19,9 @@ import :base;
 
 export namespace alib6::algo {
 
+    /**
+     * @brief Sort `[i_begin, i_end)` using Shell sort / 使用希尔排序对 `[i_begin, i_end)` 排序
+     */
     template<
         IsRandomAccessIterator IterType,
         IsCompareFn<typename std::iterator_traits<IterType>::value_type> CompareFn,

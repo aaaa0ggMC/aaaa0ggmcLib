@@ -1,7 +1,7 @@
 /**
  * @file insertion.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 插入排序 (alib6.algo:sort.insertion)
+ * @brief Move-aware insertion sort / 插入排序 (alib6.algo:sort.insertion)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -19,6 +19,9 @@ import :base;
 
 export namespace alib6::algo {
 
+    /**
+     * @brief Sort `[i_begin, i_end)` using insertion sort / 使用插入排序对 `[i_begin, i_end)` 排序
+     */
     template<
         IsRandomAccessIterator IterType,
         IsCompareFn<typename std::iterator_traits<IterType>::value_type> CompareFn,
@@ -31,19 +34,22 @@ export namespace alib6::algo {
         auto begin = make_inject_iterator(i_begin, i_inject, 0);
         auto end = make_inject_iterator(i_end, i_inject, std::distance(i_begin, i_end));
 
-        if (begin == end) return;
+        if (std::distance(begin, end) <= 1) return;
         for (auto i = begin + 1; i < end; ++i) {
             auto key = std::move(*i);
-            auto j = i - 1;
-            while (j >= begin && compare(key, *j, reverse)) {
-                *(j + 1) = std::move(*j);
-                inject(j.get_index(), (j + 1).get_index());
+            auto j = i;
+            while (j > begin && compare(key, *(j - 1), reverse)) {
+                *j = std::move(*(j - 1));
+                inject((j - 1).get_index(), j.get_index());
                 --j;
             }
-            *(j + 1) = std::move(key);
+            *j = std::move(key);
         }
     }
 
+    /**
+     * @brief Sort `[i_begin, i_end)` using insertion sort / 使用插入排序对 `[i_begin, i_end)` 排序
+     */
     template<
         IsRandomAccessIterator IterType,
         IsInjectFn InjectFn = std::nullptr_t

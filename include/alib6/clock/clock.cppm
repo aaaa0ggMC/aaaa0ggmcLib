@@ -1,7 +1,7 @@
 /**
  * @file clock.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief alib6 高精度时钟与调度子系统聚合导出模块 (alib6.clock)
+ * @brief Aggregate module exporting the alib6.clock timing and rate-limiting subsystem / alib6 高精度时钟与调度子系统聚合导出模块 (alib6.clock)
  * @version 6.0
  * @date 2026-08-26
  * 

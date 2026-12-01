@@ -1,3 +1,13 @@
+/**
+ * @file reflect.cppm
+ * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
+ * @brief C++26 P2996 static reflection serialization, deserialization, heterogeneous field alignment, and Schema generation / C++26 静态反射序列化、反序列化、异类填充与 Schema 生成 (alib6.data:reflect)
+ * @version 6.0
+ * @date 2026-08-26
+ * 
+ * @copyright Copyright (c) 2026
+ * 
+ */
 module;
 #include <meta>
 #include <limits>
@@ -399,6 +409,14 @@ export namespace alib6 {
     // 1. to_adata: C++ 数据结构序列化为 AData
     // ========================================================================
 
+    /**
+     * @brief Serialize a C++ struct/enum/container/value to an AData tree using C++26 static reflection / 通过 C++26 静态反射将 C++ 对象序列化为 AData 树
+     * @tparam T Reflected C++ type / 待序列化的 C++ 类型
+     * @param base Input C++ value / 输入对象
+     * @param mem PMR memory resource for the returned AData tree / 返回 AData 树的 PMR 内存资源
+     * @param err Error reporting sink / 错误传递包装器
+     * @return AData Serialized dynamic data tree / 序列化生成的 AData 树
+     */
     template<class T>
     AData to_adata(const T& base, memory_resource* mem = get_default_resource(), ErrorWrapper err = {}) {
         using DecayedT = std::decay_t<T>;
@@ -549,6 +567,14 @@ export namespace alib6 {
     // 3. from_adata: AData 反序列化至 C++ 数据结构
     // ========================================================================
 
+    /**
+     * @brief Deserialize an AData tree into an existing C++ struct/container/value / 将 AData 树反序列化填充至已有 C++ 对象
+     * @tparam T Destination C++ type / 目标 C++ 类型
+     * @param out Destination object / 输出目标对象
+     * @param data Source AData tree / 源 AData 树
+     * @param err Error reporting sink / 错误传递包装器
+     * @return true on success, false on type/structure mismatch / 成功返回 true，失败返回 false
+     */
     template<class T>
     bool from_adata(T& out, const AData& data, ErrorWrapper err = {}) {
         using DecayedT = std::decay_t<T>;
@@ -708,6 +734,12 @@ export namespace alib6 {
     // 3. generate_schema: 基于静态类型生成 Validator 校验规则树
     // ========================================================================
 
+    /**
+     * @brief Generate a Validator-compatible AData Schema tree from a static C++ type and member annotations / 基于 C++26 静态反射与成员注解生成 Validator 规则树
+     * @tparam T Reflected struct/enum/container/scalar type / 目标 C++ 类型
+     * @param mem PMR memory resource for the generated Schema AData / 生成 Schema 树的 PMR 内存资源
+     * @return AData Schema AData tree consumable by `Validator::from_adata()` / 可供 `Validator::from_adata()` 编译的 Schema 树
+     */
     template<class T>
     AData generate_schema(memory_resource* mem = get_default_resource()) {
         using DecayedT = std::decay_t<T>;

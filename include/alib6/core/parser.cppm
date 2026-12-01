@@ -1,7 +1,7 @@
 /**
  * @file parser.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 命令行词法分词器与渐进式事务游标分析器 (接口定义)
+ * @brief Command-line lexical tokenizer and transactional cursor analyser / 命令行词法分词器与渐进式事务游标分析器 (alib6.core:parser)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -26,27 +26,30 @@ namespace pmr = std::pmr;
 export namespace alib6 {
 
     /**
-     * @brief 命令行分词与渐进式词法分析器
+     * @brief Command-line tokenizer and progressive transactional analyser / 命令行分词与渐进式词法分析器
+     * @note Splits whitespace-separated tokens, handles double-quoted strings with C escapes, and emits shell-style metacharacters (`|`, `&`, `;`, `(`, `)`, `<`, `>`) as standalone tokens / 支持空白分词、双引号转义串及独立元字符分词；所有动态容器由 `resource` 分配
      */
     struct Parser {
-        memory_resource* resource{get_default_resource()};
-        pmr::string head;                             ///< 命令头
-        pmr::string arg_full;                         ///< 去除命令头后的完整参数串
-        pmr::vector<pmr::string> args;                ///< 结构化分词列表
+        memory_resource* resource{get_default_resource()}; ///< PMR memory resource for token storage / 分词结果的 PMR 内存资源
+        pmr::string head;                             ///< First token (command head) / 命令头
+        pmr::string arg_full;                         ///< Remainder after command head (when slice_args is false or during parse) / 去除命令头后的完整参数串
+        pmr::vector<pmr::string> args;                ///< Tokenized argument list / 结构化分词列表
 
         explicit Parser(memory_resource* mem = get_default_resource());
 
         /**
-         * @brief 解析完整命令行字符串
-         * @param cmd 命令行字符串
-         * @param slice_args 是否自动切分后续参数
+         * @brief Tokenize a command-line string / 解析完整命令行字符串
+         * @param cmd Raw command-line string / 命令行字符串
+         * @param slice_args Tokenize all arguments when true, or only extract `head` and leave remainder in `arg_full` when false / 是否自动切分后续参数
          */
         void parse(std::string_view cmd, bool slice_args = true);
 
         /**
-         * @brief 从标准 argc/argv 构建解析结果
+         * @brief Populate tokens directly from `main(int argc, const char* argv[])` / 从标准 argc/argv 构建解析结果
+         * @param argc Argument count / 参数数量
+         * @param argv Argument vector / 参数数组
          */
-        void from_args(int argc, const char* argv[]) noexcept;
+        void from_args(int argc, const char* argv[]);
 
         [[nodiscard]] bool match(std::string_view chead) const noexcept {
             return chead == head;
@@ -99,12 +102,15 @@ export namespace alib6 {
                 } else if constexpr (std::is_same_v<CleanT, std::string_view>) {
                     if (!valid) return std::string_view(default_val);
                     return data;
-                } else if constexpr (std::is_same_v<CleanT, std::string> || std::is_same_v<CleanT, pmr::string>) {
-                    if (!valid) return CleanT(default_val);
-                    return CleanT(data);
+                } else if constexpr (std::is_same_v<CleanT, pmr::string>) {
+                    if (!valid) return pmr::string(default_val);
+                    return pmr::string(data, default_val.get_allocator());
+                } else if constexpr (std::is_same_v<CleanT, std::string>) {
+                    if (!valid) return std::string(default_val);
+                    return std::string(data);
                 } else if constexpr (std::is_arithmetic_v<CleanT>) {
                     if (!valid) return static_cast<CleanT>(default_val);
-                    std::from_chars_result r;
+                    std::from_chars_result r{nullptr, std::errc{}};
                     auto v = ext::to_T<CleanT>(data, &r);
                     if (r.ec != std::errc() || r.ptr != data.data() + data.size()) {
                         return static_cast<CleanT>(default_val);
@@ -120,7 +126,7 @@ export namespace alib6 {
             [[nodiscard]] std::optional<T> expect() const {
                 if (!valid) return std::nullopt;
                 if constexpr (std::is_arithmetic_v<std::decay_t<T>>) {
-                    std::from_chars_result r;
+                    std::from_chars_result r{nullptr, std::errc{}};
                     auto v = ext::to_T<std::decay_t<T>>(data, &r);
                     if (r.ec != std::errc() || r.ptr != data.data() + data.size()) {
                         return std::nullopt;
@@ -181,7 +187,7 @@ export namespace alib6 {
                     return matched && cursor <= data.size();
                 }
 
-                Cursor operator||(const Cursor& c) const noexcept;
+                Cursor operator||(const Cursor& c) const;
 
                 [[nodiscard]] Value head() const noexcept {
                     return data.empty() ? Value(false) : Value(data[0]);
@@ -196,7 +202,7 @@ export namespace alib6 {
                     return cursor >= data.size();
                 }
 
-                [[nodiscard]] Analyser invalid() noexcept;
+                [[nodiscard]] Analyser invalid();
                 Value next() noexcept;
                 [[nodiscard]] Value peek() const noexcept;
 
@@ -204,12 +210,12 @@ export namespace alib6 {
                 [[nodiscard]] std::pair<Value, Value> peek_value_bundle(std::string_view opt) noexcept;
 
                 void skip(usize n = 1) noexcept;
-                Analyser commit() noexcept;
-                Analyser sub() noexcept;
+                Analyser commit();
+                Analyser sub();
             };
 
             [[nodiscard]] Cursor as_cursor(usize beg = 0) noexcept;
-            [[nodiscard]] std::span<std::string_view> peek_remains() const noexcept;
+            [[nodiscard]] std::span<const std::string_view> peek_remains() const noexcept;
             [[nodiscard]] pmr::vector<std::string_view> remains();
 
             [[nodiscard]] explicit operator bool() const noexcept {
@@ -229,7 +235,7 @@ export namespace alib6 {
             bool extract_flag(std::string_view flag, usize beg = 1);
             bool extract_first_any_flag(std::span<const std::string_view> flags, usize beg = 1);
             bool extract_any_flag(std::span<const std::string_view> flags, usize beg = 1);
-            bool extract_any_flag(std::initializer_list<const std::string_view> flags, usize beg = 1);
+            bool extract_any_flag(std::initializer_list<std::string_view> flags, usize beg = 1);
 
             Value extract_an_option(std::string_view key, std::string_view opt = "=", usize beg = 1);
             pmr::vector<Value> extract_options(std::string_view key, std::string_view opt = "=", usize beg = 1);

@@ -1,7 +1,7 @@
 /**
  * @file toml.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief toml++ 解析与格式化转储实现 (alib6.data)
+ * @brief Implementation of toml++ iterative parsing and TOML dump serialization / toml++ 解析与格式化转储实现 (alib6.data)
  * @version 6.0
  * @date 2026-08-26
  * 

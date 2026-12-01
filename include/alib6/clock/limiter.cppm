@@ -1,7 +1,7 @@
 /**
  * @file limiter.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 自适应帧率限制器与定时器 (alib6.clock:limiter)
+ * @brief Adaptive FPS RateLimiter (copy/move safe) and high-resolution Timer / 自适应帧率限制器与定时器 (alib6.clock:limiter)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -21,7 +21,14 @@ import :core;
 export namespace alib6 {
 
     /**
-     * @brief 自适应帧率限制器 (FPS 控制器)
+     * @brief Adaptive frame-rate limiter (FPS controller) / 自适应帧率限制器 (FPS 控制器)
+     *
+     * @note **Copy & Move Safety / 拷贝与移动安全说明**:
+     * `trig` (`Trigger`) stores an internal pointer (`m_clock`) to `this->clk`. Custom copy/move
+     * constructors and copy/move assignment operators explicitly invoke `trig.set_clock(clk)` after
+     * copying/moving `clk` and `trig`, ensuring `trig.m_clock` always points to the destination
+     * object's own `clk` and never dangles onto the source `RateLimiter`.
+     * @note Setting `desire_fps <= 0` disables blocking in `wait()` (returns immediately) / 当 `desire_fps <= 0` 时 `wait()` 立即返回
      */
     struct RateLimiter {
         Clock clk;
@@ -30,6 +37,34 @@ export namespace alib6 {
 
         explicit RateLimiter(double fps)
             : clk(true), trig(clk, 1000.0 / fps), desire_fps(fps) {}
+
+        RateLimiter(const RateLimiter& other)
+            : clk(other.clk), trig(other.trig), desire_fps(other.desire_fps) {
+            trig.set_clock(clk);
+        }
+
+        RateLimiter(RateLimiter&& other) noexcept
+            : clk(std::move(other.clk)), trig(std::move(other.trig)), desire_fps(other.desire_fps) {
+            trig.set_clock(clk);
+        }
+
+        RateLimiter& operator=(const RateLimiter& other) {
+            if (this == &other) return *this;
+            clk = other.clk;
+            trig = other.trig;
+            desire_fps = other.desire_fps;
+            trig.set_clock(clk);
+            return *this;
+        }
+
+        RateLimiter& operator=(RateLimiter&& other) noexcept {
+            if (this == &other) return *this;
+            clk = std::move(other.clk);
+            trig = std::move(other.trig);
+            desire_fps = other.desire_fps;
+            trig.set_clock(clk);
+            return *this;
+        }
 
         void wait() {
             if (desire_fps <= 0) return;

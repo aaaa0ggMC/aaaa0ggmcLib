@@ -2,7 +2,7 @@
  * @file aco.h
  * @brief Simple coroutine support built on C++23 std::generator. / 提供简单的和协程相关的支持
  * @author aaaa0ggmc
- * @date 2026/06/18
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -353,6 +353,7 @@ namespace alib5::co {
                     fn();
                 }
                 d->store(true, std::memory_order_release);
+                d->notify_all();
             });
         }
 
@@ -503,7 +504,7 @@ namespace alib5::co {
             return Task(std::forward<T>(t));
         };
 
-        return Task([](auto tup) mutable -> std::generator<int> {
+        auto combined_gen = [](auto tup) -> std::generator<int> {
             bool failed = true;
             while (true) {
                 failed = true;
@@ -520,7 +521,9 @@ namespace alib5::co {
                 panic_if(failed, "All of the tasks are expired!");
                 co_yield 0;
             }
-        }, std::make_tuple(nice_forward(std::forward<Ts>(itasks))...));
+        }(std::make_tuple(nice_forward(std::forward<Ts>(itasks))...));
+
+        return Task(std::move(combined_gen));
     }
 
     /**
@@ -538,7 +541,7 @@ namespace alib5::co {
             return Task(std::forward<T>(t));
         };
 
-        return Task([fb = std::move(fallback.task)](auto tup) mutable -> std::generator<int> {
+        auto combined_gen = [](auto fb, auto tup) -> std::generator<int> {
             bool failed = true;
             while (true) {
                 failed = true;
@@ -555,7 +558,9 @@ namespace alib5::co {
                 if (failed) fb.next();
                 co_yield 0;
             }
-        }, std::make_tuple(nice_forward(std::forward<Ts>(itasks))...));
+        }(std::move(fallback.task), std::make_tuple(nice_forward(std::forward<Ts>(itasks))...));
+
+        return Task(std::move(combined_gen));
     }
 
 } // namespace alib5::co

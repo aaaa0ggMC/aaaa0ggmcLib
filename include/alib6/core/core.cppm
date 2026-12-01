@@ -1,7 +1,7 @@
 /**
  * @file core.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief alib6 核心基础模块聚合导出
+ * @brief Core foundational module aggregating all core partitions / alib6 核心基础模块聚合导出
  * @version 6.0
  * @date 2026-08-26
  * 

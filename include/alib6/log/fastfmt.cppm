@@ -1,8 +1,13 @@
 /**
  * @file fastfmt.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 非侵入式高性能日志格式化扩展库 (alib6.log:fastfmt / alib6.log.fastfmt)
- * 提供针对常用标准库类型与 GLM 数学类型的零抽象开销 write_to_log 重载。
+ * @brief Non-intrusive high-performance log formatting overloads (`write_to_log`) for standard library types / 非侵入式高性能日志格式化扩展库 (alib6.log:fastfmt)
+ *
+ * Provides zero-overhead `write_to_log` overloads for pointers, `std::thread::id`,
+ * `std::source_location`, `std::chrono::duration`, `std::filesystem::path`,
+ * `std::error_code`, `std::byte`, `std::pair`, `std::optional`, and `std::variant`.
+ * For GLM types (`vec`/`qua`), include `<alib6/log/glm_ext.h>` explicitly.
+ *
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -167,75 +172,54 @@ export namespace alib6::log {
     // 8. 结构化容器 (pair, tuple, optional, variant)
     // ==========================================
 
-    template<class T1, class T2>
-    inline void write_to_log(pmr::string& target, const std::pair<T1, T2>& p) {
-        target.push_back('(');
-        if constexpr (requires(pmr::string& s, const T1& v) { write_to_log(s, v); }) {
-            write_to_log(target, p.first);
-        } else if constexpr (std::convertible_to<T1, std::string_view>) {
-            target.append(std::string_view(p.first));
-        } else if constexpr (std::integral<std::decay_t<T1>>) {
-            char buf[32];
-            auto res = std::to_chars(buf, buf + sizeof(buf), p.first);
-            target.append(buf, static_cast<std::size_t>(res.ptr - buf));
-        } else {
-            std::format_to(std::back_inserter(target), "{}", p.first);
-        }
-
-        target.append(", ");
-
-        if constexpr (requires(pmr::string& s, const T2& v) { write_to_log(s, v); }) {
-            write_to_log(target, p.second);
-        } else if constexpr (std::convertible_to<T2, std::string_view>) {
-            target.append(std::string_view(p.second));
-        } else if constexpr (std::integral<std::decay_t<T2>>) {
-            char buf[32];
-            auto res = std::to_chars(buf, buf + sizeof(buf), p.second);
-            target.append(buf, static_cast<std::size_t>(res.ptr - buf));
-        } else {
-            std::format_to(std::back_inserter(target), "{}", p.second);
-        }
-        target.push_back(')');
-    }
-
-    template<class T>
-    inline void write_to_log(pmr::string& target, const std::optional<T>& opt) {
-        if (opt.has_value()) {
-            if constexpr (requires(pmr::string& s, const T& v) { write_to_log(s, v); }) {
-                write_to_log(target, *opt);
-            } else if constexpr (std::convertible_to<T, std::string_view>) {
-                target.append(std::string_view(*opt));
-            } else if constexpr (std::integral<std::decay_t<T>>) {
-                char buf[32];
-                auto res = std::to_chars(buf, buf + sizeof(buf), *opt);
-                target.append(buf, static_cast<std::size_t>(res.ptr - buf));
-            } else {
-                std::format_to(std::back_inserter(target), "{}", *opt);
-            }
-        } else {
-            target.append("nullopt");
-        }
-    }
-
     inline void write_to_log(pmr::string& target, std::monostate) {
         target.append("monostate");
     }
 
-    template<class... Ts>
-    inline void write_to_log(pmr::string& target, const std::variant<Ts...>& var) {
-        std::visit([&target](const auto& val) {
-            using VT = std::decay_t<decltype(val)>;
-            if constexpr (requires(pmr::string& s, const VT& v) { write_to_log(s, v); }) {
+    namespace detail {
+        template<class V>
+        inline void write_fastfmt_value(pmr::string& target, const V& val) {
+            using DV = std::decay_t<V>;
+            if constexpr (std::same_as<DV, std::monostate>) {
+                target.append("monostate");
+            } else if constexpr (requires(pmr::string& s, const DV& v) { write_to_log(s, v); }) {
                 write_to_log(target, val);
-            } else if constexpr (std::convertible_to<VT, std::string_view>) {
+            } else if constexpr (std::same_as<DV, bool>) {
+                target.append(val ? "true" : "false");
+            } else if constexpr (std::convertible_to<DV, std::string_view>) {
                 target.append(std::string_view(val));
-            } else if constexpr (std::integral<VT>) {
+            } else if constexpr (std::integral<DV>) {
                 char buf[32];
                 auto res = std::to_chars(buf, buf + sizeof(buf), val);
                 target.append(buf, static_cast<std::size_t>(res.ptr - buf));
             } else {
                 std::format_to(std::back_inserter(target), "{}", val);
             }
+        }
+    }
+
+    template<class T1, class T2>
+    inline void write_to_log(pmr::string& target, const std::pair<T1, T2>& p) {
+        target.push_back('(');
+        detail::write_fastfmt_value(target, p.first);
+        target.append(", ");
+        detail::write_fastfmt_value(target, p.second);
+        target.push_back(')');
+    }
+
+    template<class T>
+    inline void write_to_log(pmr::string& target, const std::optional<T>& opt) {
+        if (opt.has_value()) {
+            detail::write_fastfmt_value(target, *opt);
+        } else {
+            target.append("nullopt");
+        }
+    }
+
+    template<class... Ts>
+    inline void write_to_log(pmr::string& target, const std::variant<Ts...>& var) {
+        std::visit([&target](const auto& val) {
+            detail::write_fastfmt_value(target, val);
         }, var);
     }
 

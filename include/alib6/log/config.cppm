@@ -1,7 +1,7 @@
 /**
  * @file config.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 日志系统配置结构体、严重性级别与自定义标签定义
+ * @brief Logging configuration structs, severity levels, and custom tag metadata / 日志系统配置结构体、严重性级别与自定义标签定义 (alib6.log:config)
  * @version 6.0
  * @date 2026-08-26
  * 

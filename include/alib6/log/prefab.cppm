@@ -1,7 +1,7 @@
 /**
  * @file prefab.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 预制日志系统与开箱即用的全局 aout 流式输出代理
+ * @brief Prefabricated singleton Logger (`alogger`) and global streamed proxy (`aout`) / 预制日志系统与全局 aout 流式输出代理 (alib6.log.prefab)
  * @version 6.0
  * @date 2026-08-26
  * 

@@ -1,9 +1,9 @@
 /**
  * @file filters.h
- * @brief Log filtering modules; currently supports level-based filtering (more to come as needs arise). / 过滤日志的模块，目前还没做完（因为还没需求场景），支持日志级别过滤
+ * @brief Log filtering modules; currently provides `CustomLevelBlocker` for level-based filtering. / 日志过滤模块，提供基于日志级别的自定义过滤器 `CustomLevelBlocker`。
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @version 0.1
- * @date 2026/06/18
+ * @version 5.0
+ * @date 2026/12/01
  *
  * @copyright Copyright(c)2025 aaaa0ggmc
  *
@@ -38,10 +38,10 @@ namespace alib5::lof{
          * @par Original Comment:
          * 初始化，理论上要求传入的不能为NULL
          */
-        CustomLevelBlocker(CustomFN ishould_keep){
-            panic_debug(should_keep != nullptr,"The function you passed shouldn't be null!");
-            if(ishould_keep)should_keep = ishould_keep;
-            else{
+        CustomLevelBlocker(CustomFN ishould_keep)
+        :should_keep(std::move(ishould_keep)){
+            panic_debug(!should_keep,"The function you passed shouldn't be null!");
+            if(!should_keep){
                 // 搞一个默认函数，并且禁用当前Filter
                 should_keep = [](int){return true;};
                 toggle(false);

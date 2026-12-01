@@ -1,7 +1,7 @@
 /**
  * @file storage.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 线性槽位重用存储池与单调自增位图 (全体系 PMR 与 C++26 SIMD 向量化加速)
+ * @brief Freelist linear slot-reusing storage pool and SIMD-accelerated monotonic bitset / 线性槽位重用存储池与 SIMD 加速单调位图 (alib6.core:storage)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -67,6 +67,7 @@ export namespace alib6::storage {
      * @brief 单调自增高效位图 (基于 64 位字，支持 C++26 SIMD 并行向量化操作与 countr_zero / popcount)
      */
     struct MonoBitSet {
+        using allocator_type = pmr::polymorphic_allocator<std::byte>;
         using store_t = u64;
         static constexpr usize shift = 6; ///< 2^6 = 64
         static constexpr usize data_size = sizeof(store_t) * CHAR_BIT; ///< 64
@@ -78,6 +79,24 @@ export namespace alib6::storage {
             : mask(mem) {
             if (bit_count > 0) ensure(bit_count);
         }
+
+        MonoBitSet(const MonoBitSet& other, memory_resource* mem)
+            : mask(other.mask, mem) {}
+
+        MonoBitSet(const MonoBitSet& other, const allocator_type& alloc)
+            : mask(other.mask, alloc.resource()) {}
+
+        MonoBitSet(MonoBitSet&& other) noexcept = default;
+
+        MonoBitSet(MonoBitSet&& other, memory_resource* mem)
+            : mask(std::move(other.mask), mem) {}
+
+        MonoBitSet(MonoBitSet&& other, const allocator_type& alloc)
+            : mask(std::move(other.mask), alloc.resource()) {}
+
+        MonoBitSet(const MonoBitSet&) = default;
+        MonoBitSet& operator=(const MonoBitSet&) = default;
+        MonoBitSet& operator=(MonoBitSet&&) = default;
 
         [[nodiscard]] static constexpr usize get_word_count(usize bit_count) noexcept {
             return (bit_count + mask_bits) >> shift;
@@ -145,8 +164,18 @@ export namespace alib6::storage {
          */
         [[nodiscard]] usize count_0(usize total_bits) const noexcept {
             if (total_bits == 0) return 0;
-            usize ones = count_1();
-            return total_bits > ones ? total_bits - ones : 0;
+            usize ones = 0;
+            usize full_words = total_bits >> shift;
+            usize rem_bits = total_bits & mask_bits;
+            usize limit = std::min(full_words, mask.size());
+            for (usize i = 0; i < limit; ++i) {
+                ones += static_cast<usize>(std::popcount(mask[i]));
+            }
+            if (rem_bits > 0 && full_words < mask.size()) {
+                store_t tail_mask = (store_t(1) << rem_bits) - 1;
+                ones += static_cast<usize>(std::popcount(mask[full_words] & tail_mask));
+            }
+            return total_bits - ones;
         }
 
         /**
@@ -174,8 +203,12 @@ export namespace alib6::storage {
          * @brief 查找从 start_pos 开始的第一个 0 的位置 (未找到返回 std::nullopt)
          */
         [[nodiscard]] std::optional<usize> find_next_0(usize start_pos, usize max_elements) const noexcept {
-            usize word_idx = start_pos >> shift;
             if (start_pos >= max_elements) return std::nullopt;
+            usize word_idx = start_pos >> shift;
+            if (word_idx >= mask.size()) {
+                // 超出 mask 显式存储的部分隐式为 0
+                return start_pos;
+            }
 
             usize offset = start_pos & mask_bits;
             store_t current_word = (~mask[word_idx]) & (~store_t(0) << offset);
@@ -187,7 +220,10 @@ export namespace alib6::storage {
                     return std::nullopt;
                 }
                 ++word_idx;
-                if (word_idx >= mask.size() || (word_idx << shift) >= max_elements) break;
+                if ((word_idx << shift) >= max_elements) break;
+                if (word_idx >= mask.size()) {
+                    return word_idx << shift;
+                }
                 current_word = ~mask[word_idx];
             }
             return std::nullopt;
@@ -381,11 +417,12 @@ export namespace alib6::storage {
         pmr::vector<usize> free_elements;
         MonoBitSet available_bits; ///< 1 = 该槽位为空闲可用 (free), 0 = 该槽位被有效占用 (occupied)
 
+        using allocator_type = pmr::polymorphic_allocator<std::byte>;
         using reference = T&;
         using const_reference = const T&;
         using value_type = T;
 
-        [[nodiscard]] auto reserve(usize sz) { return data.reserve(sz); }
+        auto reserve(usize sz) { return data.reserve(sz); }
         [[nodiscard]] usize size() const noexcept { return data.size(); }
         [[nodiscard]] usize capacity() const noexcept { return data.capacity(); }
         [[nodiscard]] bool empty() const noexcept { return data.empty(); }
@@ -457,19 +494,29 @@ export namespace alib6::storage {
         FreelistLinearStorage(const FreelistLinearStorage& other, memory_resource* mem = get_default_resource())
             : data(other.data, mem)
             , free_elements(other.free_elements, mem)
-            , available_bits(other.available_bits.mask.size() * MonoBitSet::data_size, mem) {
-            available_bits = other.available_bits;
-        }
+            , available_bits(other.available_bits, mem) {}
+
+        FreelistLinearStorage(const FreelistLinearStorage& other, const allocator_type& alloc)
+            : FreelistLinearStorage(other, alloc.resource()) {}
 
         FreelistLinearStorage(FreelistLinearStorage&& other) noexcept = default;
 
         FreelistLinearStorage(FreelistLinearStorage&& other, memory_resource* mem)
             : data(std::move(other.data), mem)
             , free_elements(std::move(other.free_elements), mem)
-            , available_bits(std::move(other.available_bits)) {}
+            , available_bits(std::move(other.available_bits), mem) {}
+
+        FreelistLinearStorage(FreelistLinearStorage&& other, const allocator_type& alloc)
+            : FreelistLinearStorage(std::move(other), alloc.resource()) {}
 
         FreelistLinearStorage& operator=(const FreelistLinearStorage& other) = default;
-        FreelistLinearStorage& operator=(FreelistLinearStorage&& other) noexcept = default;
+        FreelistLinearStorage& operator=(FreelistLinearStorage&& other) = default;
+
+        ~FreelistLinearStorage() {
+            if constexpr (NeedDataCleanup<T>) {
+                for_each([&](T& item) { item.d_cleanup(); });
+            }
+        }
 
         /**
          * @brief 遍历所有已被占用的有效元素 (支持 func(val) 与 func(idx, val))
@@ -506,7 +553,7 @@ export namespace alib6::storage {
             available_bits.ensure(data.size() + 1);
             if constexpr (requires { data.emplace_back(std::forward<Ts>(args)...); }) {
                 return data.emplace_back(std::forward<Ts>(args)...);
-            } else if constexpr (requires { data.emplace(std::forward<Ts>(args)...).first; }) {
+            } else if constexpr (requires { data.emplace(data.size(), std::forward<Ts>(args)...).first; }) {
                 return data.emplace(data.size(), std::forward<Ts>(args)...).first->second;
             } else {
                 static_assert(requires { data.emplace_back(std::forward<Ts>(args)...); }, "Unsupported container type");
@@ -529,17 +576,25 @@ export namespace alib6::storage {
         T& next_free_with_index(usize& out_index, Ts&&... args) {
             panic_debug(free_elements.empty(), "No free elements in storage!");
             usize index = free_elements.back();
-            available_bits.reset(index);
-            free_elements.pop_back();
-            out_index = index;
-
             T& ref = (*this)[index];
             if constexpr (CanReset<T, Ts...>) {
                 ref.reset(std::forward<Ts>(args)...);
-            } else {
+            } else if constexpr (std::is_nothrow_constructible_v<T, Ts...>) {
                 std::destroy_at(&ref);
                 std::construct_at(&ref, std::forward<Ts>(args)...);
+            } else {
+                // 先构造临时对象，确保若构造抛异常不破坏已有对象引发二次析构 UB
+                T tmp(std::forward<Ts>(args)...);
+                if constexpr (std::is_move_assignable_v<T>) {
+                    ref = std::move(tmp);
+                } else {
+                    std::destroy_at(&ref);
+                    std::construct_at(&ref, std::move(tmp));
+                }
             }
+            available_bits.reset(index);
+            free_elements.pop_back();
+            out_index = index;
             return ref;
         }
 
@@ -549,6 +604,7 @@ export namespace alib6::storage {
         void remove(usize index) {
             panic_if(index >= data.size(), "FreelistLinearStorage::remove index out of bounds!");
             panic_debug(available_bits.get(index), "Double free in FreelistLinearStorage at index!");
+            if (available_bits.get(index)) return;
             if constexpr (NeedDataCleanup<T>) {
                 (*this)[index].d_cleanup();
             }

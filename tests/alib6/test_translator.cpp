@@ -181,3 +181,28 @@ TEST(TranslatorTest, PMRMemoryIsolationAndLeakCheck) {
     EXPECT_FALSE(tracker.has_leak());
     EXPECT_EQ(tracker.live_bytes(), 0);
 }
+
+TEST(TranslatorTest, FlattenTranslatorMoveSSORebuildsMapper) {
+    alib6::test::CountingMemoryResource tracker;
+
+    {
+        alib6::Translator tr(&tracker);
+        EXPECT_TRUE(tr.load_from_memory(zh_cn_json));
+
+        auto opt = tr.flatten_dots("zh_cn", 64, &tracker);
+        ASSERT_TRUE(opt.has_value());
+
+        alib6::FlattenTranslator src = std::move(*opt);
+        alib6::FlattenTranslator moved_ctor(std::move(src));
+        EXPECT_EQ(moved_ctor.get_key_value("app.name"), "游戏工作室");
+
+        auto opt2 = tr.flatten_dots("zh_cn", 64, &tracker);
+        ASSERT_TRUE(opt2.has_value());
+        alib6::FlattenTranslator moved_assign(std::move(*opt2));
+        moved_assign = std::move(moved_ctor);
+        EXPECT_EQ(moved_assign.get_key_value("app.nested.desc"), "深度翻译");
+    }
+
+    EXPECT_FALSE(tracker.has_leak());
+    EXPECT_EQ(tracker.live_bytes(), 0);
+}

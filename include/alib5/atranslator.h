@@ -2,7 +2,7 @@
  * @file atranslator.h
  * @brief i18n translators: generic base, flat (single-language) and structured (multi-language) variants. / 翻译器：通用基类、平铺（单语言）与立体（多语言）两种实现。
  * @author aaaa0ggmc
- * @date 2026/06/18
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(c) 2026
  *
@@ -153,21 +153,49 @@ namespace alib5{
     public:
         /// @brief Copy constructor: copies buffers and rebuilds mapper from offsets. 拷贝构造
         FlattenTranslator(const FlattenTranslator & v)
-        :type(v.type),
-        value_buffer(v.value_buffer),
-        key_buffer(v.key_buffer),
-        mapper(v.mapper.get_allocator()),
-        offsets(v.offsets){
+        : GenericTranslator(v)
+        , type(v.type)
+        , value_buffer(v.value_buffer)
+        , key_buffer(v.key_buffer)
+        , mapper(v.mapper.get_allocator())
+        , offsets(v.offsets){
             build_mapper();
         }
 
-        /// @brief Move constructor: steals buffers, mapper, and offsets directly. 移动构造
+        /// @brief Move constructor: steals buffers and rebuilds mapper so SSO views stay valid. 移动构造
         FlattenTranslator(FlattenTranslator && v)
-        :type(v.type),
-        value_buffer(std::move(v.value_buffer)),
-        key_buffer(std::move(v.key_buffer)),
-        mapper(std::move(v.mapper)),
-        offsets(std::move(v.offsets)){}
+        : GenericTranslator(std::move(v))
+        , type(v.type)
+        , value_buffer(std::move(v.value_buffer))
+        , key_buffer(std::move(v.key_buffer))
+        , mapper(v.mapper.get_allocator())
+        , offsets(std::move(v.offsets)){
+            build_mapper();
+        }
+
+        /// @brief Copy assignment operator: copies buffers and rebuilds `mapper` from `offsets`. / 拷贝赋值运算符，拷贝缓冲区并基于偏移表重建 `mapper`。
+        FlattenTranslator& operator=(const FlattenTranslator& v) {
+            if (this == &v) return *this;
+            GenericTranslator::operator=(v);
+            type = v.type;
+            value_buffer = v.value_buffer;
+            key_buffer = v.key_buffer;
+            offsets = v.offsets;
+            build_mapper();
+            return *this;
+        }
+
+        /// @brief Move assignment operator: moves buffers and rebuilds `mapper` so SSO views stay valid. / 移动赋值运算符，移动缓冲区并重建 `mapper` 以保证 SSO 视图不悬垂。
+        FlattenTranslator& operator=(FlattenTranslator&& v) {
+            if (this == &v) return *this;
+            GenericTranslator::operator=(std::move(v));
+            type = v.type;
+            value_buffer = std::move(v.value_buffer);
+            key_buffer = std::move(v.key_buffer);
+            offsets = std::move(v.offsets);
+            build_mapper();
+            return *this;
+        }
 
         /// @brief Return the value for @p key, or @p key itself if not in mapper. 查找
         std::string_view get_key_value(std::string_view key) const override {
@@ -252,6 +280,7 @@ namespace alib5{
 
         /// @brief Switch the active language to @p lan; returns false if unknown. 切换语言
         inline bool switch_language(std::string_view lan){
+            if(!translations.is_object())return false;
             auto & o = translations.object();
             if(o.find(lan) == o.end())return false;
             current_language = lan;
@@ -262,13 +291,18 @@ namespace alib5{
         ///
         /// @par Original Comment:
         /// 并没有缓存,使用的是dots格式,见flatten_dots
+        /// @brief Resolve @p key using dotted format against the current language; no caching. dots格式查找
+        ///
+        /// @par Original Comment:
+        /// 并没有缓存,使用的是dots格式,见flatten_dots
         std::string_view ALIB5_API get_key_value_dots(std::string_view key) const;
 
         /// @brief Resolve @p key using JSON pointer format against the current language. jsonp格式查找
         ///
         /// @par Original Comment:
         /// 使用jsonp格式
-        std::string_view  get_key_value(std::string_view key) const override {
+        std::string_view get_key_value(std::string_view key) const override final {
+            if(!translations.is_object())return key;
             auto it = translations.object().find(current_language);
             if(it == translations.object().end())
                 return key;

@@ -18,16 +18,17 @@
 namespace alib5::detail {
 
     /**
-     * @brief Converts a base C++ structure/value into an AData representation.
+     * @brief Converts a base C++ structure/value into an AData representation. / 将 C++ 对象或值序列化为 AData 树。
      * 
-     * @tparam cfg Configuration struct for conversion.
-     * @tparam N Number of annotations.
-     * @tparam annotations Compile-time array of meta annotations.
-     * @tparam LoggerType Type of the debug logger.
-     * @tparam InT Type of the input base structure.
-     * @param base The base input value to convert.
-     * @param debug_logger Optional logger for debugging.
-     * @return AData The resulting serialized data.
+     * @tparam cfg Configuration struct for conversion. / 转换配置。
+     * @tparam N Number of annotations. / 注解数量。
+     * @tparam annotations Compile-time array of meta annotations. / 编译期元信息注解数组。
+     * @tparam LoggerType Type of the debug logger. / 调试日志类型。
+     * @tparam InT Type of the input base structure. / 输入源对象类型。
+     * @param base The base input value to convert. / 待转换的源值。
+     * @param debug_logger Optional logger for debugging. / 可选调试日志器。
+     * @param res Memory resource used to allocate the returned AData tree. / 返回 AData 树使用的 PMR 内存资源。
+     * @return dadata_t The resulting serialized data. / 序列化生成的 AData。
      */
     template<
         ToADataConfig cfg = default_to_adata_config,

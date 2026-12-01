@@ -1,7 +1,7 @@
 /**
  * @file filters.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 内置日志过滤器 (CustomLevelBlocker 自定义级别拦截器等)
+ * @brief Built-in log filters (CustomLevelBlocker, MinLevelFilter) / 内置日志过滤器 (alib6.log:filters)
  * @version 6.0
  * @date 2026-08-26
  * 

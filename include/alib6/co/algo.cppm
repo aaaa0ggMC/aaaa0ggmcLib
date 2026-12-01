@@ -1,7 +1,7 @@
 /**
  * @file algo.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 协程调度算法 (wait_until, any, combine_tasks) (alib6.co:algo)
+ * @brief Cooperative coroutine scheduling combinators (`wait_until`, `any`, `combine_tasks`) / 协程调度算法 (alib6.co:algo)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -24,6 +24,14 @@ import :sync;
 
 export namespace alib6::co {
 
+    /**
+     * @brief Step coroutine task `t` repeatedly until `ut.until()` becomes true / 驱动任务 `t` 步进直至条件 `ut.until()` 满足
+     * @tparam T Generator yield type / 任务产出类型
+     * @tparam Until Predicate type satisfying `CanUntil` / 满足 `CanUntil` 的等待条件类型
+     * @param t Task to advance / 待步进任务
+     * @param ut Termination predicate / 终止条件对象
+     * @note Panics via `alib6::panic("Task expired!")` if `t` terminates before `ut.until()` becomes true / 若任务先于条件结束则触发 panic
+     */
     template<class T, CanUntil Until>
     void wait_until(Task<T>& t, Until& ut) {
         while (!ut.until()) {
@@ -32,6 +40,14 @@ export namespace alib6::co {
         }
     }
 
+    /**
+     * @brief Step `task` until any `CanUntil` predicate fires and return the winning 0-based index / 竞态等待多个条件之一满足并返回胜出下标
+     * @tparam T Generator yield type / 任务产出类型
+     * @tparam Ts Predicate types satisfying `CanUntil` / 竞态条件类型包
+     * @param task Background task stepped between predicate polls / 轮询间隙驱动执行的任务
+     * @param ts Predicate objects polled in declaration order / 竞态条件对象包
+     * @return std::size_t 0-based index of the first satisfied condition / 首个满足条件的 0 基下标
+     */
     template<class T, CanUntil... Ts>
     std::size_t any(Task<T>& task, Ts&&... ts) {
         Race race(std::forward<Ts>(ts)...);

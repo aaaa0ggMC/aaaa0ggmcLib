@@ -3,7 +3,7 @@
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
  * @brief Stream manipulators for the logger: flush, endlog, tag/rate/tfmt injection, formatting control and erase helpers. / 一些基本的操作符
  * @version 0.1
- * @date 2026/06/18
+ * @date 2026/12/01
  * 
  * @copyright Copyright(c)2025 aaaa0ggmc
  * 
@@ -54,8 +54,8 @@ namespace alib5{
                 Once
             };
             Type type { Rate };
-            std::atomic<bool> printed;
-            std::atomic<double> last_all;
+            std::atomic<bool> printed { false };
+            std::atomic<double> last_all { -1e12 };
             double times_per_second { -1 };
             alib5::Clock clk;
 

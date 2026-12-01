@@ -2,7 +2,7 @@
  * @file component_concepts.h
  * @brief Concepts and injection helpers describing supported component injection styles for EntityManager. / entity_manager 支持的所有注入方式及辅助基类定义
  * @author aaaa0ggmc
- * @date 2026/06/18
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -108,10 +108,9 @@ namespace alib5::ecs{
     };
 
     /**
-     * @brief Concept requiring slot(size_t) so the EntityManager informs the component of its slot index once at creation time.
+     * @brief Concept requiring slot(size_t) so the EntityManager informs the component of its slot index on creation and slot reuse.
      * @par Original Comment:
-     * 如果你希望获取组件目前的slot可以设置这个，由于组件slot位置都不会变动，因此每次创建component的时候会bind
-     * 复用的时候不会处理
+     * 如果你希望获取组件目前的slot可以设置这个，在每次创建或复用空闲槽位构造component的时候都会bind slot
      */
     template<class T> concept NeedSlotId = requires(T& t,size_t index){t.slot(index);};
     /**
@@ -152,7 +151,8 @@ namespace alib5::ecs{
     };
 
     /**
-     * @brief Concept requiring the component to declare a Dependency alias (typically ComponentStack<...>).
+     * @brief Concept requiring the component to declare a Dependency alias (typically `alib5::ecs::ComponentStack<...>`). / 要求组件声明 `Dependency` 类型别名（通常为 `alib5::ecs::ComponentStack<...>`）。
+     * @note Cyclic dependencies trigger a compile-time `static_assert` in `EntityManager::add_component`. / 遇到循环依赖会在编译期触发 `static_assert`。
      * @par Original Comment:
      * 这里可以对组件进行依赖
      * 要求组件内存在 using Dependency = ComponentStack<...>;

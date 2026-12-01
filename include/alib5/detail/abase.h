@@ -2,7 +2,7 @@
  * @file abase.h
  * @brief Platform abstractions and shared macros. / 平台相关的杂七杂八的宏等等
  * @author aaaa0ggmc
- * @date 2026/06/18
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -22,7 +22,7 @@
 
 #elif __linux__
     #include <unistd.h>
-    #ifndef DLL_EXPORT
+    #ifndef ALIB5_API
         #define ALIB5_API
     #endif
     using mem_bytes = __int64_t;

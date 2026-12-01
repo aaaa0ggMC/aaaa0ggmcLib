@@ -1,7 +1,7 @@
 /**
  * @file router.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 基于前缀树的命令/路径分发路由器 (支持 Any 动态路径参数提取)
+ * @brief Prefix-tree command/path router with `{param}` wildcard extraction and PMR storage / 基于前缀树的命令与路径分发路由器 (alib6.core:router)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -10,7 +10,6 @@
  */
 module;
 #include <alib6/config.h>
-#include <deque>
 
 export module alib6.core:router;
 import std;
@@ -38,7 +37,8 @@ export namespace alib6 {
     };
 
     /**
-     * @brief 路由树节点
+     * @brief Prefix-tree route node supporting exact (`Full`), intermediate (`Follow`), and wildcard (`Any`) matching / 前缀树路由节点
+     * @note `any_cache` and `any_name` are lazily populated and intentionally cleared on copy/move to avoid dangling internal pointers / `any_cache` 与 `any_name` 为惰性缓存，拷贝或移动时会重置为空以避免悬垂
      */
     struct RouterNode {
         struct Dispatcher {
@@ -72,8 +72,70 @@ export namespace alib6 {
         mutable std::string_view any_name{""};
 
     public:
+        using allocator_type = pmr::polymorphic_allocator<std::byte>;
+
         explicit RouterNode(memory_resource* mem = get_default_resource())
             : children(mem) {}
+
+        RouterNode(const allocator_type& alloc)
+            : RouterNode(alloc.resource()) {}
+
+        RouterNode(const RouterNode& other, memory_resource* mem = get_default_resource())
+            : rule(other.rule)
+            , dispatcher(other.dispatcher)
+            , children(other.children, mem)
+            , any_cache(nullptr)
+            , any_name("") {}
+
+        RouterNode(const RouterNode& other, const allocator_type& alloc)
+            : RouterNode(other, alloc.resource()) {}
+
+        RouterNode(RouterNode&& other) noexcept
+            : rule(other.rule)
+            , dispatcher(other.dispatcher)
+            , children(std::move(other.children))
+            , any_cache(nullptr)
+            , any_name("") {
+            other.any_cache = nullptr;
+            other.any_name = "";
+        }
+
+        RouterNode(RouterNode&& other, memory_resource* mem)
+            : rule(other.rule)
+            , dispatcher(other.dispatcher)
+            , children(std::move(other.children), mem)
+            , any_cache(nullptr)
+            , any_name("") {
+            other.any_cache = nullptr;
+            other.any_name = "";
+        }
+
+        RouterNode(RouterNode&& other, const allocator_type& alloc)
+            : RouterNode(std::move(other), alloc.resource()) {}
+
+        RouterNode& operator=(const RouterNode& other) {
+            if (this != &other) {
+                rule = other.rule;
+                dispatcher = other.dispatcher;
+                children = other.children;
+                any_cache = nullptr;
+                any_name = "";
+            }
+            return *this;
+        }
+
+        RouterNode& operator=(RouterNode&& other) {
+            if (this != &other) {
+                rule = other.rule;
+                dispatcher = other.dispatcher;
+                children = std::move(other.children);
+                any_cache = nullptr;
+                any_name = "";
+                other.any_cache = nullptr;
+                other.any_name = "";
+            }
+            return *this;
+        }
 
         std::pair<std::string_view, RouterNode*> find_any() const {
             if (any_cache) {
@@ -93,7 +155,8 @@ export namespace alib6 {
     using rdispatcher_t = RouterNode::Dispatcher;
 
     /**
-     * @brief 路径与命令分发路由器
+     * @brief Prefix-tree path and command dispatcher / 路径与命令分发路由器
+     * @note All route nodes, dynamic keys, and dispatch results allocate from the PMR resource passed to the constructor / 所有节点与匹配结果均使用构造时注入的 PMR 内存资源
      */
     struct Router {
         RouterNode root;
@@ -169,8 +232,8 @@ export namespace alib6 {
             return Node{&root}.Group(name, dispatch);
         }
 
-        bool add_route(std::string_view node_name, const RouterNode& nodes, ErrorWrapper err = {}) noexcept;
-        bool add_route(std::span<const std::string_view> path, RouterNode::Dispatcher dispatcher, ErrorWrapper err = {}) noexcept;
+        bool add_route(std::string_view node_name, const RouterNode& nodes, ErrorWrapper err = {});
+        bool add_route(std::span<const std::string_view> path, RouterNode::Dispatcher dispatcher, ErrorWrapper err = {});
 
         bool add_route(std::string_view path, RouterNode::Dispatcher dispatcher, ErrorWrapper err = {}) {
             auto segments = str::split(path, '/', root.children.get_allocator().resource());
@@ -188,16 +251,18 @@ export namespace alib6 {
             JudgeFn Judge,
             RoamerFn Roamer
         >
-        DispatchResult match(panalyser_t parser, Judge&& fn, Roamer&& rn, bool remove_head = true) noexcept {
+        DispatchResult match(panalyser_t parser, Judge&& fn, Roamer&& rn, bool remove_head = true) {
             DispatchResult result(root.children.get_allocator().resource());
             if (remove_head && !parser.inputs.empty()) {
                 parser.inputs.erase(parser.inputs.begin());
             }
 
-            pcursor_t c = parser.as_cursor();
+            std::optional<pcursor_t> c_opt;
+            c_opt.emplace(parser.as_cursor());
             RouterNode* focus = &root;
 
-            while (parser && c && !focus->children.empty()) {
+            while (parser && *c_opt && !focus->children.empty()) {
+                auto& c = *c_opt;
                 auto token = c.head();
                 auto it = focus->children.find(token.data);
                 if (it != focus->children.end() && it->second.rule != RouterNode::MatchRule::Any) {
@@ -230,8 +295,7 @@ export namespace alib6 {
                 }
 
                 if (c) c.commit();
-                c.~Cursor();
-                new (&c) pcursor_t(parser.as_cursor());
+                c_opt.emplace(parser.as_cursor());
             }
 
             bool need_build = true;
@@ -239,7 +303,7 @@ export namespace alib6 {
                 auto it = focus->children.find(parser.inputs[0]);
                 RouterNode::Dispatcher disp;
 
-                if (it != focus->children.end()) {
+                if (it != focus->children.end() && it->second.rule != RouterNode::MatchRule::Any) {
                     need_build = false;
                     disp = it->second.dispatcher;
                     if constexpr (settings.routes) {
@@ -292,7 +356,7 @@ export namespace alib6 {
             JudgeFn Judge,
             RoamerFn Roamer
         >
-        DispatchResult match(Parser& parser, Judge&& fn, Roamer&& rn, bool remove_head = true) noexcept {
+        DispatchResult match(Parser& parser, Judge&& fn, Roamer&& rn, bool remove_head = true) {
             return match<settings>(parser.analyse(), std::forward<Judge>(fn), std::forward<Roamer>(rn), remove_head);
         }
     };

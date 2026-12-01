@@ -16,6 +16,23 @@
 #include <filesystem>
 #include <string>
 
+namespace {
+    struct TempDirGuard {
+        std::filesystem::path dir;
+        explicit TempDirGuard(std::string_view name)
+            : dir(std::filesystem::temp_directory_path() / name) {
+            std::filesystem::create_directories(dir);
+        }
+        ~TempDirGuard() {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+        std::string child(std::string_view rel) const {
+            return (dir / rel).string();
+        }
+    };
+} // namespace
+
 TEST(CoreIoTest, PathSeparator) {
 #ifdef _WIN32
     EXPECT_EQ(alib5::io::path_sep, '\\');
@@ -25,7 +42,8 @@ TEST(CoreIoTest, PathSeparator) {
 }
 
 TEST(CoreIoTest, WriteAndReadAll) {
-    std::string_view test_path = "/tmp/opencode/alib5_core_io_temp.txt";
+    TempDirGuard tmp("alib5_core_io_rw");
+    std::string test_path = tmp.child("alib5_core_io_temp.txt");
     std::string_view payload = "GoogleTest for alib5.core:io 2026";
 
     auto written = alib5::io::write_all(test_path, payload);
@@ -39,12 +57,11 @@ TEST(CoreIoTest, WriteAndReadAll) {
     // alib6 形状的 PMR 重载
     auto direct = alib5::io::read_all(test_path);
     EXPECT_EQ(direct, payload);
-
-    std::filesystem::remove(test_path);
 }
 
 TEST(CoreIoTest, ReadAllRoutesToGivenAllocator) {
-    std::string_view test_path = "/tmp/opencode/alib5_core_io_alloc.txt";
+    TempDirGuard tmp("alib5_core_io_alloc_dir");
+    std::string test_path = tmp.child("alib5_core_io_alloc.txt");
     std::string_view payload = "allocator routing payload";
     ASSERT_EQ(alib5::io::write_all(test_path, payload), payload.size());
 
@@ -56,13 +73,14 @@ TEST(CoreIoTest, ReadAllRoutesToGivenAllocator) {
     }
     EXPECT_FALSE(tracker.has_leak());
     EXPECT_EQ(tracker.live_bytes(), 0u);
-
-    std::filesystem::remove(test_path);
 }
 
 TEST(CoreIoTest, LoadEntryWithAllocator) {
+    TempDirGuard tmp("alib5_core_io_load_dir");
+    ASSERT_EQ(alib5::io::write_all(tmp.child("sample.txt"), "hi"), 2u);
+
     alib5::test::CountingMemoryResource tracker;
-    auto entry = alib5::io::load_entry(".", true, &tracker);
+    auto entry = alib5::io::load_entry(tmp.dir.string(), true, &tracker);
     EXPECT_FALSE(entry.invalid());
     EXPECT_TRUE(entry.is_directory());
     EXPECT_EQ(entry.path.back(), alib5::io::path_sep);
@@ -74,9 +92,12 @@ TEST(CoreIoTest, LoadEntryWithAllocator) {
 }
 
 TEST(CoreIoTest, TraverseDirectory) {
+    TempDirGuard tmp("alib5_core_io_trav_dir");
+    ASSERT_EQ(alib5::io::write_all(tmp.child("a.txt"), "alpha"), 5u);
+
     alib5::io::TraverseConfig cfg;
     cfg.depth = 1;
-    auto data = alib5::io::traverse_files(".", cfg);
+    auto data = alib5::io::traverse_files(tmp.dir.string(), cfg);
 
     EXPECT_FALSE(data.targets_absolute.empty());
     EXPECT_FALSE(data.root_absolute.empty());
@@ -102,27 +123,34 @@ TEST(CoreIoTest, TraverseMissingDirectoryIsNotFatal) {
 }
 
 TEST(CoreIoTest, SubEntryLookup) {
-    auto entry = alib5::io::load_entry(".");
-    const auto& child = entry("xmake.lua");
+    TempDirGuard tmp("alib5_core_io_sub_dir");
+    const std::string target_file = tmp.child("probe.txt");
+    ASSERT_EQ(alib5::io::write_all(target_file, "subentry payload\n"), 17u);
+
+    auto entry = alib5::io::load_entry(tmp.dir.string());
+    const auto& child = entry("probe.txt");
     EXPECT_FALSE(child.invalid());
     EXPECT_GT(child.file_size(), 0u);
-    EXPECT_EQ(child.read(), alib5::io::read_all("xmake.lua"));
+    EXPECT_EQ(child.read(), alib5::io::read_all(target_file));
 
     // write_to_log（alib6 parity）
     std::pmr::string buf;
     child.write_to_log(buf);
     EXPECT_NE(buf.find("FileEntry(path=\""), std::string::npos);
-    EXPECT_NE(buf.find("xmake.lua"), std::string::npos);
+    EXPECT_NE(buf.find("probe.txt"), std::string::npos);
 }
 
 // ==================== PMR 内存池隔离与泄漏检测 ====================
 TEST(CoreIoTest, PMRMemoryIsolationAndLeakCheck) {
+    TempDirGuard tmp("alib5_core_io_pmr_dir");
+    ASSERT_EQ(alib5::io::write_all(tmp.child("item.txt"), "data"), 4u);
+
     alib5::test::CountingMemoryResource tracker;
 
     {
         alib5::io::TraverseConfig cfg;
         cfg.depth = 1;
-        auto data = alib5::io::traverse_files(".", cfg, &tracker);
+        auto data = alib5::io::traverse_files(tmp.dir.string(), cfg, &tracker);
         EXPECT_GT(tracker.allocated_bytes(), 0u);
         EXPECT_FALSE(data.targets_absolute.empty());
     }

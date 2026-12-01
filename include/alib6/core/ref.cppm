@@ -1,7 +1,7 @@
 /**
  * @file ref.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 防悬垂安全容器索引引用包装器 (支持单层与多层嵌套访问，操作符完全穿透)
+ * @brief Dangling-safe index-based container reference wrappers with 100% transparent operator pass-through / 防悬垂安全容器索引引用包装器 (alib6.core:ref)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -21,7 +21,8 @@ import :concepts;
 export namespace alib6 {
 
     /**
-     * @brief 判定是否为支持随机索引、大小查询的容器概念
+     * @brief Concept matching random-indexable containers with size()/empty()/value_type / 支持随机索引、大小查询的容器概念
+     * @tparam T Candidate container type / 候选容器类型
      */
     template<class T>
     concept IndexableContainer = requires(T& t, usize i) {
@@ -32,10 +33,15 @@ export namespace alib6 {
     };
 
     /**
-     * @brief 单层容器安全索引引用包装器
-     * 通过持有容器指针与元素索引，保证容器扩容/移动时不发生原生指针悬垂。
-     * 所有 operator（包括 [] 与 ()）均对底层被引用的元素实现 100% 透明穿透。
-     * 索引与内存偏移导航一律采用显式命名方法（如 next_element()）。
+     * @brief Dangling-safe single-level index reference wrapper / 单层容器安全索引引用包装器
+     * @tparam Cont Indexable container type / 满足 IndexableContainer 概念的底层容器类型
+     *
+     * Holds `(Cont* cont, usize index)` instead of a raw element pointer so container
+     * reallocation does not dangle the reference (provided `cont` itself remains alive
+     * and the element stays at `index`).
+     * All operators (`*`, `->`, `[]`, `()`, arithmetic, comparison, assignment) transparently
+     * forward to the referenced element. Index navigation uses explicit methods
+     * (`next_element()`, `prev_element()`, `advance()`, `set_index()`).
      */
     template<IndexableContainer Cont>
     struct RefWrapper {
@@ -134,57 +140,61 @@ export namespace alib6 {
         [[nodiscard]] constexpr usize get_index() const noexcept { return index; }
 
         // ==================== 赋值、算术与比较操作符穿透 ====================
-        #define ALIB6_DEFINE_REF_OP(op) \
+        template<class U>
+        constexpr decltype(auto) operator=(U&& val)
+            requires (!std::same_as<std::remove_cvref_t<U>, RefWrapper> &&
+                      requires { get() = std::forward<U>(val); })
+        {
+            return get() = std::forward<U>(val);
+        }
+
+        #define ALIB6_DEFINE_REF_CONST_OP(op) \
             template<class U> \
-            constexpr auto operator op(U&& val) const \
-                requires requires { get() op std::forward<U>(val); } \
-            { \
+                requires (!std::same_as<std::remove_cvref_t<U>, RefWrapper> && \
+                          requires(const RefWrapper& self, U&& v) { self.get() op std::forward<U>(v); }) \
+            constexpr auto operator op(U&& val) const { \
                 return get() op std::forward<U>(val); \
-            } \
+            }
+
+        #define ALIB6_DEFINE_REF_MUT_OP(op) \
             template<class U> \
-            constexpr auto operator op(U&& val) \
+            constexpr decltype(auto) operator op(U&& val) \
                 requires requires { get() op std::forward<U>(val); } \
             { \
                 return get() op std::forward<U>(val); \
             }
 
-        ALIB6_DEFINE_REF_OP(==)
-        ALIB6_DEFINE_REF_OP(<=>)
-        ALIB6_DEFINE_REF_OP(!=)
-        ALIB6_DEFINE_REF_OP(<)
-        ALIB6_DEFINE_REF_OP(<=)
-        ALIB6_DEFINE_REF_OP(>)
-        ALIB6_DEFINE_REF_OP(>=)
+        ALIB6_DEFINE_REF_CONST_OP(==)
+        ALIB6_DEFINE_REF_CONST_OP(<=>)
+        ALIB6_DEFINE_REF_CONST_OP(+)
+        ALIB6_DEFINE_REF_CONST_OP(-)
+        ALIB6_DEFINE_REF_CONST_OP(*)
+        ALIB6_DEFINE_REF_CONST_OP(/)
+        ALIB6_DEFINE_REF_CONST_OP(%)
+        ALIB6_DEFINE_REF_CONST_OP(&)
+        ALIB6_DEFINE_REF_CONST_OP(|)
+        ALIB6_DEFINE_REF_CONST_OP(^)
+        ALIB6_DEFINE_REF_CONST_OP(<<)
+        ALIB6_DEFINE_REF_CONST_OP(>>)
 
-        ALIB6_DEFINE_REF_OP(=)
-        ALIB6_DEFINE_REF_OP(+=)
-        ALIB6_DEFINE_REF_OP(-=)
-        ALIB6_DEFINE_REF_OP(*=)
-        ALIB6_DEFINE_REF_OP(/=)
-        ALIB6_DEFINE_REF_OP(%=)
-        ALIB6_DEFINE_REF_OP(&=)
-        ALIB6_DEFINE_REF_OP(|=)
-        ALIB6_DEFINE_REF_OP(^=)
-        ALIB6_DEFINE_REF_OP(<<=)
-        ALIB6_DEFINE_REF_OP(>>=)
+        ALIB6_DEFINE_REF_MUT_OP(+=)
+        ALIB6_DEFINE_REF_MUT_OP(-=)
+        ALIB6_DEFINE_REF_MUT_OP(*=)
+        ALIB6_DEFINE_REF_MUT_OP(/=)
+        ALIB6_DEFINE_REF_MUT_OP(%=)
+        ALIB6_DEFINE_REF_MUT_OP(&=)
+        ALIB6_DEFINE_REF_MUT_OP(|=)
+        ALIB6_DEFINE_REF_MUT_OP(^=)
+        ALIB6_DEFINE_REF_MUT_OP(<<=)
+        ALIB6_DEFINE_REF_MUT_OP(>>=)
 
-        ALIB6_DEFINE_REF_OP(+)
-        ALIB6_DEFINE_REF_OP(-)
-        ALIB6_DEFINE_REF_OP(*)
-        ALIB6_DEFINE_REF_OP(/)
-        ALIB6_DEFINE_REF_OP(%)
-        ALIB6_DEFINE_REF_OP(&)
-        ALIB6_DEFINE_REF_OP(|)
-        ALIB6_DEFINE_REF_OP(^)
-        ALIB6_DEFINE_REF_OP(<<)
-        ALIB6_DEFINE_REF_OP(>>)
+        #undef ALIB6_DEFINE_REF_CONST_OP
+        #undef ALIB6_DEFINE_REF_MUT_OP
 
-        #undef ALIB6_DEFINE_REF_OP
-
-        constexpr auto operator++()    requires requires { ++get(); } { return ++get(); }
-        constexpr auto operator++(int) requires requires { get()++; } { return get()++; }
-        constexpr auto operator--()    requires requires { --get(); } { return --get(); }
-        constexpr auto operator--(int) requires requires { get()--; } { return get()--; }
+        constexpr decltype(auto) operator++()    requires requires { ++get(); } { return ++get(); }
+        constexpr auto           operator++(int) requires requires { get()++; } { return get()++; }
+        constexpr decltype(auto) operator--()    requires requires { --get(); } { return --get(); }
+        constexpr auto           operator--(int) requires requires { get()--; } { return get()--; }
 
         template<class Target>
         void write_to_log(Target& target) const {
@@ -212,6 +222,7 @@ export namespace alib6 {
      * 操作符完全穿透至底层元素，层级导航与索引设置采用显式方法（如 parent(), child(), next_element()）。
      */
     template<IndexableContainer Cont, usize N>
+        requires (N >= 1)
     struct MultiRefWrapper {
         Cont* cont{nullptr};
         std::array<usize, N> indices{};
@@ -283,6 +294,36 @@ export namespace alib6 {
             return get_raw<Cont, 0>(*cont);
         }
 
+        [[nodiscard]] constexpr bool has_data() const noexcept {
+            if (!cont) return false;
+            return has_data_raw<Cont, 0>(*cont);
+        }
+
+        [[nodiscard]] constexpr bool valid() const noexcept {
+            return has_data();
+        }
+
+        [[nodiscard]] constexpr auto* ptr() {
+            return std::addressof(get());
+        }
+
+        [[nodiscard]] constexpr const auto* ptr() const {
+            return std::addressof(get());
+        }
+
+    private:
+        template<class CurrentCont, usize Depth>
+        constexpr bool has_data_raw(const CurrentCont& ucont) const noexcept {
+            if (indices[Depth] >= ucont.size()) return false;
+            if constexpr (Depth == N - 1) {
+                return true;
+            } else {
+                return has_data_raw<std::remove_cvref_t<decltype(ucont[indices[Depth]])>, Depth + 1>(ucont[indices[Depth]]);
+            }
+        }
+
+    public:
+
         // ==================== 解引用与原生引用穿透 ====================
         constexpr decltype(auto) operator*() { return get(); }
         constexpr decltype(auto) operator*() const { return get(); }
@@ -330,13 +371,15 @@ export namespace alib6 {
 
         /// 向下深入一层子容器引用
         [[nodiscard]] constexpr auto child(usize next_index) const {
-            return MultiRefWrapper<Cont, N + 1>(*this, next_index);
+            MultiRefWrapper<Cont, N + 1> ret(*this, next_index);
+            (void)ret.get();
+            return ret;
         }
 
         /// 返回替换最内层索引的新引用对象
         [[nodiscard]] constexpr auto with_index(usize new_index) const {
             MultiRefWrapper<Cont, N> ret(*this);
-            ret.indices[N - 1] = new_index;
+            ret.set_index(new_index);
             return ret;
         }
 
@@ -364,8 +407,19 @@ export namespace alib6 {
 
         /// 设置最内层索引
         constexpr MultiRefWrapper& set_index(usize new_index) {
+            usize prev = indices[N - 1];
             indices[N - 1] = new_index;
-            get(); // 触发越界断言校验
+#ifdef ALIB6_FLAG_USE_EXCEPTIONS
+            try {
+                (void)get(); // 触发越界断言校验
+            } catch (...) {
+                indices[N - 1] = prev;
+                throw;
+            }
+#else
+            (void)prev;
+            (void)get();
+#endif
             return *this;
         }
 
@@ -384,57 +438,61 @@ export namespace alib6 {
         }
 
         // ==================== 赋值、算术与比较操作符穿透 ====================
-        #define ALIB6_DEFINE_MULTI_REF_OP(op) \
+        template<class U>
+        constexpr decltype(auto) operator=(U&& val)
+            requires (!std::same_as<std::remove_cvref_t<U>, MultiRefWrapper> &&
+                      requires { get() = std::forward<U>(val); })
+        {
+            return get() = std::forward<U>(val);
+        }
+
+        #define ALIB6_DEFINE_MULTI_REF_CONST_OP(op) \
             template<class U> \
-            constexpr auto operator op(U&& val) const \
-                requires requires { get() op std::forward<U>(val); } \
-            { \
+                requires (!std::same_as<std::remove_cvref_t<U>, MultiRefWrapper> && \
+                          requires(const MultiRefWrapper& self, U&& v) { self.get() op std::forward<U>(v); }) \
+            constexpr auto operator op(U&& val) const { \
                 return get() op std::forward<U>(val); \
-            } \
+            }
+
+        #define ALIB6_DEFINE_MULTI_REF_MUT_OP(op) \
             template<class U> \
-            constexpr auto operator op(U&& val) \
+            constexpr decltype(auto) operator op(U&& val) \
                 requires requires { get() op std::forward<U>(val); } \
             { \
                 return get() op std::forward<U>(val); \
             }
 
-        ALIB6_DEFINE_MULTI_REF_OP(==)
-        ALIB6_DEFINE_MULTI_REF_OP(<=>)
-        ALIB6_DEFINE_MULTI_REF_OP(!=)
-        ALIB6_DEFINE_MULTI_REF_OP(<)
-        ALIB6_DEFINE_MULTI_REF_OP(<=)
-        ALIB6_DEFINE_MULTI_REF_OP(>)
-        ALIB6_DEFINE_MULTI_REF_OP(>=)
+        ALIB6_DEFINE_MULTI_REF_CONST_OP(==)
+        ALIB6_DEFINE_MULTI_REF_CONST_OP(<=>)
+        ALIB6_DEFINE_MULTI_REF_CONST_OP(+)
+        ALIB6_DEFINE_MULTI_REF_CONST_OP(-)
+        ALIB6_DEFINE_MULTI_REF_CONST_OP(*)
+        ALIB6_DEFINE_MULTI_REF_CONST_OP(/)
+        ALIB6_DEFINE_MULTI_REF_CONST_OP(%)
+        ALIB6_DEFINE_MULTI_REF_CONST_OP(&)
+        ALIB6_DEFINE_MULTI_REF_CONST_OP(|)
+        ALIB6_DEFINE_MULTI_REF_CONST_OP(^)
+        ALIB6_DEFINE_MULTI_REF_CONST_OP(<<)
+        ALIB6_DEFINE_MULTI_REF_CONST_OP(>>)
 
-        ALIB6_DEFINE_MULTI_REF_OP(=)
-        ALIB6_DEFINE_MULTI_REF_OP(+=)
-        ALIB6_DEFINE_MULTI_REF_OP(-=)
-        ALIB6_DEFINE_MULTI_REF_OP(*=)
-        ALIB6_DEFINE_MULTI_REF_OP(/=)
-        ALIB6_DEFINE_MULTI_REF_OP(%=)
-        ALIB6_DEFINE_MULTI_REF_OP(&=)
-        ALIB6_DEFINE_MULTI_REF_OP(|=)
-        ALIB6_DEFINE_MULTI_REF_OP(^=)
-        ALIB6_DEFINE_MULTI_REF_OP(<<=)
-        ALIB6_DEFINE_MULTI_REF_OP(>>=)
+        ALIB6_DEFINE_MULTI_REF_MUT_OP(+=)
+        ALIB6_DEFINE_MULTI_REF_MUT_OP(-=)
+        ALIB6_DEFINE_MULTI_REF_MUT_OP(*=)
+        ALIB6_DEFINE_MULTI_REF_MUT_OP(/=)
+        ALIB6_DEFINE_MULTI_REF_MUT_OP(%=)
+        ALIB6_DEFINE_MULTI_REF_MUT_OP(&=)
+        ALIB6_DEFINE_MULTI_REF_MUT_OP(|=)
+        ALIB6_DEFINE_MULTI_REF_MUT_OP(^=)
+        ALIB6_DEFINE_MULTI_REF_MUT_OP(<<=)
+        ALIB6_DEFINE_MULTI_REF_MUT_OP(>>=)
 
-        ALIB6_DEFINE_MULTI_REF_OP(+)
-        ALIB6_DEFINE_MULTI_REF_OP(-)
-        ALIB6_DEFINE_MULTI_REF_OP(*)
-        ALIB6_DEFINE_MULTI_REF_OP(/)
-        ALIB6_DEFINE_MULTI_REF_OP(%)
-        ALIB6_DEFINE_MULTI_REF_OP(&)
-        ALIB6_DEFINE_MULTI_REF_OP(|)
-        ALIB6_DEFINE_MULTI_REF_OP(^)
-        ALIB6_DEFINE_MULTI_REF_OP(<<)
-        ALIB6_DEFINE_MULTI_REF_OP(>>)
+        #undef ALIB6_DEFINE_MULTI_REF_CONST_OP
+        #undef ALIB6_DEFINE_MULTI_REF_MUT_OP
 
-        #undef ALIB6_DEFINE_MULTI_REF_OP
-
-        constexpr auto operator++()    requires requires { ++get(); } { return ++get(); }
-        constexpr auto operator++(int) requires requires { get()++; } { return get()++; }
-        constexpr auto operator--()    requires requires { --get(); } { return --get(); }
-        constexpr auto operator--(int) requires requires { get()--; } { return get()--; }
+        constexpr decltype(auto) operator++()    requires requires { ++get(); } { return ++get(); }
+        constexpr auto           operator++(int) requires requires { get()++; } { return get()++; }
+        constexpr decltype(auto) operator--()    requires requires { --get(); } { return --get(); }
+        constexpr auto           operator--(int) requires requires { get()--; } { return get()--; }
 
         template<class Target>
         void write_to_log(Target& target) const {

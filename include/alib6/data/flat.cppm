@@ -1,7 +1,7 @@
 /**
  * @file flat.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 控制台/日志友好的扁平化文本策略接口 (alib6.data:flat)
+ * @brief Console/log-friendly flattened key=value text policy / 控制台与日志友好的扁平化文本策略接口 (alib6.data:flat)
  * @version 6.0
  * @date 2026-09-29
  * 

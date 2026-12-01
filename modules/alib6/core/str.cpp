@@ -1,7 +1,7 @@
 /**
  * @file str.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 字符串分割、转义解析与大小写转换实现
+ * @brief Implementation of PMR string split, case conversion, and C-style escape/unescape / 字符串分割、转义解析与大小写转换实现 (alib6.core)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -98,6 +98,8 @@ namespace alib6::str {
                                 val = val * 16 + (std::isdigit(static_cast<unsigned char>(c)) ? c - '0' : std::tolower(static_cast<unsigned char>(c)) - 'a' + 10);
                             }
                             buffer += static_cast<char>(val);
+                        } else {
+                            buffer += 'x';
                         }
                         break;
                     }
@@ -116,7 +118,8 @@ namespace alib6::str {
                                     break;
                                 }
                             }
-                            if (valid) {
+                            const bool is_surrogate = (val >= 0xD800 && val <= 0xDFFF);
+                            if (valid && !is_surrogate && val <= 0x10FFFF) {
                                 i += len;
                                 if (val <= 0x7F) {
                                     buffer += static_cast<char>(val);
@@ -127,7 +130,7 @@ namespace alib6::str {
                                     buffer += static_cast<char>(0xE0 | ((val >> 12) & 0x0F));
                                     buffer += static_cast<char>(0x80 | ((val >> 6) & 0x3F));
                                     buffer += static_cast<char>(0x80 | (val & 0x3F));
-                                } else if (val <= 0x10FFFF) {
+                                } else {
                                     buffer += static_cast<char>(0xF0 | ((val >> 18) & 0x07));
                                     buffer += static_cast<char>(0x80 | ((val >> 12) & 0x3F));
                                     buffer += static_cast<char>(0x80 | ((val >> 6) & 0x3F));
@@ -185,15 +188,39 @@ namespace alib6::str {
                     } else if (ensure_ascii && c >= 0x80) {
                         u32 cp = 0;
                         usize len = 0;
-                        if ((c & 0xE0) == 0xC0 && i + 1 < in.size()) {
-                            cp = (c & 0x1F) << 6 | (static_cast<unsigned char>(in[++i]) & 0x3F);
-                            len = 4;
-                        } else if ((c & 0xF0) == 0xE0 && i + 2 < in.size()) {
-                            cp = (c & 0x0F) << 12 | ((static_cast<unsigned char>(in[i+1]) & 0x3F) << 6) | (static_cast<unsigned char>(in[i+2]) & 0x3F);
-                            i += 2; len = 4;
-                        } else if ((c & 0xF8) == 0xF0 && i + 3 < in.size()) {
-                            cp = (c & 0x07) << 18 | ((static_cast<unsigned char>(in[i+1]) & 0x3F) << 12) | ((static_cast<unsigned char>(in[i+2]) & 0x3F) << 6) | (static_cast<unsigned char>(in[i+3]) & 0x3F);
-                            i += 3; len = 8;
+                        auto is_cont = [](unsigned char b) noexcept { return (b & 0xC0) == 0x80; };
+                        if ((c & 0xE0) == 0xC0 && i + 1 < in.size() &&
+                            is_cont(static_cast<unsigned char>(in[i + 1]))) {
+                            u32 cand = ((c & 0x1F) << 6) | (static_cast<unsigned char>(in[i + 1]) & 0x3F);
+                            if (cand >= 0x80) {
+                                cp = cand;
+                                ++i;
+                                len = 4;
+                            }
+                        } else if ((c & 0xF0) == 0xE0 && i + 2 < in.size() &&
+                                   is_cont(static_cast<unsigned char>(in[i + 1])) &&
+                                   is_cont(static_cast<unsigned char>(in[i + 2]))) {
+                            u32 cand = ((c & 0x0F) << 12)
+                                     | ((static_cast<unsigned char>(in[i + 1]) & 0x3F) << 6)
+                                     | (static_cast<unsigned char>(in[i + 2]) & 0x3F);
+                            if (cand >= 0x800 && !(cand >= 0xD800 && cand <= 0xDFFF)) {
+                                cp = cand;
+                                i += 2;
+                                len = 4;
+                            }
+                        } else if ((c & 0xF8) == 0xF0 && i + 3 < in.size() &&
+                                   is_cont(static_cast<unsigned char>(in[i + 1])) &&
+                                   is_cont(static_cast<unsigned char>(in[i + 2])) &&
+                                   is_cont(static_cast<unsigned char>(in[i + 3]))) {
+                            u32 cand = ((c & 0x07) << 18)
+                                     | ((static_cast<unsigned char>(in[i + 1]) & 0x3F) << 12)
+                                     | ((static_cast<unsigned char>(in[i + 2]) & 0x3F) << 6)
+                                     | (static_cast<unsigned char>(in[i + 3]) & 0x3F);
+                            if (cand >= 0x10000 && cand <= 0x10FFFF) {
+                                cp = cand;
+                                i += 3;
+                                len = 8;
+                            }
                         }
 
                         if (len == 4) {

@@ -2,7 +2,7 @@
  * @file autil.h
  * @brief Utility library providing practical functions. / 工具库，提供实用函数。
  * @author aaaa0ggmc
- * @date 2026/10/26
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -14,6 +14,7 @@
 #include <concepts>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <format>
@@ -513,12 +514,14 @@ namespace alib5 {
             } else if constexpr (std::same_as<DecayT, char>) {
                 return std::pmr::string(1, v, mem);
             } else if constexpr (std::integral<DecayT>) {
-                char cbuf[32];
+                char cbuf[64];
                 auto res = std::to_chars(cbuf, cbuf + sizeof(cbuf), v);
+                if (res.ec != std::errc{}) return std::pmr::string(ALIB5_STR_FAILED_TO_FORMAT, mem);
                 return std::pmr::string(cbuf, static_cast<usize>(res.ptr - cbuf), mem);
             } else if constexpr (std::floating_point<DecayT>) {
                 char cbuf[64];
                 auto res = std::to_chars(cbuf, cbuf + sizeof(cbuf), v);
+                if (res.ec != std::errc{}) return std::pmr::string(ALIB5_STR_FAILED_TO_FORMAT, mem);
                 return std::pmr::string(cbuf, static_cast<usize>(res.ptr - cbuf), mem);
             } else {
                 std::pmr::string str(mem);
@@ -850,7 +853,9 @@ namespace alib5 {
         ) ALIB5_NOEXCEPT;
 
         /**
-         * @brief Simple string constant pool.
+         * @brief Simple string constant pool backed by a PMR `unordered_set`. / 基于 PMR `unordered_set` 的简易字符串常量池。
+         * @tparam T Stored owning string type satisfying `IsStringLike` (defaults to `std::pmr::string`). / 底层存储的字符串类型（默认 `std::pmr::string`）。
+         * @note PMR & lifetime: @ref pool allocates from @p __a; views returned by `get()` remain valid for the lifetime of the pool (until `StringPool` destruction or `pool.clear()`). / PMR 与生命周期：@ref pool 使用构造注入的 @p __a 分配；`get()` 返回的 `string_view` 在 `StringPool` 生命周期内持续有效。
          * @par Original Comment:
          * 简易的字符串常量池
          * @note alib6 parity: 模板参数增加默认值 `std::pmr::string`，
@@ -858,15 +863,22 @@ namespace alib5 {
          */
         template<IsStringLike T = std::pmr::string>
         struct StringPool {
+            /// @brief Transparent-lookup PMR string set storing unique strings. / 支持透明查找的 PMR 字符串驻留集合。
             std::pmr::unordered_set<
                 T,
                 detail::TransparentStringHash,
                 detail::TransparentStringEqual
             > pool;
 
+            /// @brief Construct a StringPool bound to PMR memory resource @p __a. / 使用 PMR 内存资源 @p __a 构造字符串常量池。
             StringPool(std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE)
                 : pool(__a) {}
 
+            /**
+             * @brief Intern @p input in @ref pool and return a stable `std::string_view` to the pooled copy. / 将 @p input 驻留至 @ref pool 并返回指向池内副本的稳定视图。
+             * @param input String view to intern or look up. / 待查找或驻留的字符串视图。
+             * @return Stable `std::string_view` pointing into @ref pool. / 指向 @ref pool 内部元素的稳定视图。
+             */
             inline std::string_view get(std::string_view input) requires
             requires(std::string_view str) {
                 T(str.begin(), str.end());
@@ -942,31 +954,69 @@ namespace alib5 {
                 socket = 7,    unknown = 8
             };
 
+            using allocator_type = std::pmr::polymorphic_allocator<std::byte>;
+
             /// Move assignment operator / 移动函数
-            inline void operator=(FileEntry&& entry) {
+            inline FileEntry& operator=(FileEntry&& entry) {
+                if (this == &entry) return *this;
                 path = std::move(entry.path);
                 type = entry.type;
                 subs = std::move(entry.subs);
+                flat_subs = std::move(entry.flat_subs);
                 scanned = entry.scanned;
                 last_write = entry.last_write;
+                return *this;
             }
             
             /// Copy assignment operator / 复制函数
-            inline void operator=(const FileEntry& entry) {
+            inline FileEntry& operator=(const FileEntry& entry) {
+                if (this == &entry) return *this;
                 path = entry.path;
                 type = entry.type;
                 subs = entry.subs;
+                flat_subs = entry.flat_subs;
                 scanned = entry.scanned;
                 last_write = entry.last_write;
+                return *this;
             }
             
-            inline FileEntry(FileEntry&& entry) ALIB5_NOEXCEPT {
-                operator=(std::forward<FileEntry>(entry));
-            }
+            inline FileEntry(FileEntry&& entry) ALIB5_NOEXCEPT
+                : path(std::move(entry.path))
+                , type(entry.type)
+                , last_write(entry.last_write)
+                , subs(std::move(entry.subs))
+                , scanned(entry.scanned)
+                , flat_subs(std::move(entry.flat_subs)) {}
+
+            inline FileEntry(FileEntry&& entry, std::pmr::memory_resource* mem)
+                : path(std::move(entry.path), mem)
+                , type(entry.type)
+                , last_write(entry.last_write)
+                , subs(std::move(entry.subs), mem)
+                , scanned(entry.scanned)
+                , flat_subs(std::move(entry.flat_subs), mem) {}
+
+            inline FileEntry(FileEntry&& entry, const allocator_type& alloc)
+                : FileEntry(std::move(entry), alloc.resource()) {}
             
-            inline FileEntry(const FileEntry& entry) ALIB5_NOEXCEPT {
-                *this = entry;
-            }
+            inline FileEntry(const FileEntry& entry) ALIB5_NOEXCEPT
+                : path(entry.path)
+                , type(entry.type)
+                , last_write(entry.last_write)
+                , subs(entry.subs)
+                , scanned(entry.scanned)
+                , flat_subs(entry.flat_subs) {}
+
+            inline FileEntry(const FileEntry& entry, std::pmr::memory_resource* mem)
+                : path(entry.path, mem)
+                , type(entry.type)
+                , last_write(entry.last_write)
+                , subs(entry.subs, mem)
+                , scanned(entry.scanned)
+                , flat_subs(entry.flat_subs, mem) {}
+
+            inline FileEntry(const FileEntry& entry, const allocator_type& alloc)
+                : FileEntry(entry, alloc.resource()) {}
             
             inline FileEntry(std::pmr::memory_resource* __a = ALIB5_DEFAULT_MEMORY_RESOURCE) ALIB5_NOEXCEPT
                 : path(__a), subs(__a), flat_subs(__a) {}
@@ -1117,6 +1167,13 @@ namespace alib5 {
             }
         };
 
+        /**
+         * @brief Load a `FileEntry` describing the filesystem object at @p path. / 加载路径对应的 `FileEntry` 元数据对象。
+         * @param path Filesystem path (relative or absolute). / 文件或目录路径。
+         * @param force_existence If true, missing paths emit an error and return an invalid entry; if false, quietly return an invalid entry. / 为 true 时路径不存在会触发错误上报；为 false 时静默返回无效条目。
+         * @param mem PMR memory resource for the returned FileEntry's path and caches. / 返回的 FileEntry 使用的 PMR 内存资源。
+         * @return Loaded `FileEntry` (or invalid entry on failure). / 加载的 `FileEntry`（失败时为无效条目）。
+         */
         FileEntry ALIB5_API load_entry(
             std::string_view,
             bool force_existence = true,
@@ -1347,20 +1404,31 @@ namespace alib5 {
     template<class T>
     size_t io::write_all(std::string_view path, const T& output) {
         if(path.empty()) return std::variant_npos;
-        // Fearful that path is sliced from a string, not building a string could cause errors.
-        // 这里主要是惧怕path是从一段字符串截取下来的，不构建string会导致输出错误
-        FILE* f = std::fopen(std::string(path).c_str(), "wb");
+        std::string stack_path;
+        const char* cpath = nullptr;
+        char path_buf[512];
+        if (path.size() < sizeof(path_buf)) {
+            std::memcpy(path_buf, path.data(), path.size());
+            path_buf[path.size()] = '\0';
+            cpath = path_buf;
+        } else {
+            stack_path.assign(path);
+            cpath = stack_path.c_str();
+        }
+        FILE* f = std::fopen(cpath, "wb");
         if(!f) {
             invoke_error(err_io_error, "Failed to open file {}!", path);
             return std::variant_npos;
         }
-        // alib6 parity: 字符串视图类走零拷贝快路径，其它连续容器按 value_type 写出
         usize written = 0;
         if constexpr (std::convertible_to<const T&, std::string_view>) {
             std::string_view sv(output);
             written = std::fwrite(sv.data(), sizeof(char), sv.size(), f);
         } else if constexpr (requires { output.data(); output.size(); }) {
             written = std::fwrite(output.data(), sizeof(typename T::value_type), output.size(), f);
+        }
+        if (std::ferror(f)) {
+            invoke_error(err_io_error, "Error writing file {}!", path);
         }
         std::fclose(f);
         return written;
@@ -1387,14 +1455,23 @@ namespace alib5 {
 
         size_t old_size = output.size();
         output.resize(old_size + read_count);
-        read_count = std::fread(output.data() + old_size, sizeof(char), read_count, f);
+        size_t actual_read = std::fread(output.data() + old_size, sizeof(char), read_count, f);
+        if (std::ferror(f)) {
+            invoke_error(err_io_error, "Error reading file {}!", path);
+        }
         std::fclose(f);
-        return read_count;
+        output.resize(old_size + actual_read);
+        return actual_read;
     }
 
     template<CanExtendString T> 
     inline size_t io::read_all(std::string_view path, T& output) {
-        io::FileEntry entry = io::load_entry(path);
+        std::pmr::memory_resource* mem = ALIB5_DEFAULT_MEMORY_RESOURCE;
+        if constexpr (requires { output.get_allocator().resource(); }) {
+            if (auto* r = output.get_allocator().resource()) mem = r;
+        }
+        io::FileEntry entry = io::load_entry(path, true, mem);
+        if (entry.invalid()) return std::variant_npos;
         auto size = entry.file_size();
         if(size == std::variant_npos) {
             invoke_error(err_io_error, "File {} is invalid!", path);
@@ -1500,12 +1577,23 @@ namespace alib5 {
         if constexpr(std::is_same_v<T, bool>) {
             // Adaptation for booleans. Avoiding simple lowercase conversion to avoid weird values like tRUe.
             // 适配一些形式,之所以不用转大小写是因为你不觉得 tRUe很诡异吗
-            if(v == "true" || v == "1" || v == "TRUE" || v == "True") return true;
-            if(v == "false" || v == "0" || v == "FALSE" || v == "False") return false;
+            if(v == "true" || v == "1" || v == "TRUE" || v == "True") {
+                if (iresult) *iresult = { v.data() + v.size(), std::errc() };
+                return true;
+            }
+            if(v == "false" || v == "0" || v == "FALSE" || v == "False") {
+                if (iresult) *iresult = { v.data() + v.size(), std::errc() };
+                return false;
+            }
+            if (iresult) *iresult = { v.data(), std::errc::invalid_argument };
+            else invoke_error(err_format_error, "Invalid boolean literal");
             return false;
         } else if constexpr(std::is_arithmetic_v<T>) {
             T val = T();
             auto result = std::from_chars(v.data(), v.data() + v.size(), val);
+            if(result.ec == std::errc() && result.ptr != v.data() + v.size()) {
+                result.ec = std::errc::invalid_argument;
+            }
             if(iresult) *iresult = result;
             else report(std::make_error_code(result.ec));
             return val;

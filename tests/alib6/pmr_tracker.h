@@ -9,6 +9,14 @@
 
 namespace alib6::test {
 
+    void push_heap_tracking_pause();
+    void pop_heap_tracking_pause();
+
+    struct ScopedHeapTrackingPause {
+        ScopedHeapTrackingPause() { push_heap_tracking_pause(); }
+        ~ScopedHeapTrackingPause() { pop_heap_tracking_pause(); }
+    };
+
     /**
      * @brief 统计型 PMR 内存资源，用于精确验证内存是否走入指定内存池及析构时是否彻底归还
      */
@@ -35,6 +43,7 @@ namespace alib6::test {
         void* do_allocate(std::size_t bytes, std::size_t alignment) override {
             allocated_bytes_ += bytes;
             ++allocation_count_;
+            ScopedHeapTrackingPause pause_guard;
             return upstream_->allocate(bytes, alignment);
         }
 

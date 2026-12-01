@@ -1,7 +1,7 @@
 /**
  * @file validator.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief Schema 结构校验器实现 (alib6.data)
+ * @brief Implementation of Validator DSL schema compiler (`from_adata`) and validator (`validate`) / Schema 结构校验器实现 (alib6.data)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -385,10 +385,10 @@ namespace alib6::data {
             Node* n;
             pmr::string visit_tree;
         };
-        std::vector<Job> clayer, nlayer;
+        pmr::vector<Job> clayer(allocator), nlayer(allocator);
 
         alib6::Parser parser(allocator);
-        std::string bg_parse;
+        pmr::string bg_parse(allocator);
 
         auto enum_restrict = [&](std::string_view visit_tree) -> bool {
             if (restriction.type_restrict == Node::RNone || restriction.type_restrict == Node::RValue) {
@@ -490,6 +490,9 @@ namespace alib6::data {
                         return false;
                     }
                     *op = c.view();
+                } else {
+                    std::format_to(std::back_inserter(errors), "Unknown directive \"{}\" at VISIT_TREE \"{}\"\n", current.view(), visit_tree);
+                    return false;
                 }
 
                 current = cursor.next();

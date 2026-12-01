@@ -1,7 +1,7 @@
 /**
  * @file translator.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief i18n 国际化翻译系统实现文件
+ * @brief Implementation of i18n FlattenTranslator and multi-language Translator / i18n 国际化翻译系统实现 (alib6.data)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -56,9 +56,11 @@ namespace alib6::data {
         , type(v.type)
         , value_buffer(std::move(v.value_buffer))
         , key_buffer(std::move(v.key_buffer))
-        , mapper(std::move(v.mapper))
+        , mapper(v.mapper.get_allocator())
         , offsets(std::move(v.offsets)) {
         copy_allocator = v.copy_allocator;
+        build_mapper();
+        v.mapper.clear();
     }
 
     FlattenTranslator& FlattenTranslator::operator=(const FlattenTranslator& v) {
@@ -80,9 +82,10 @@ namespace alib6::data {
             type = v.type;
             value_buffer = std::move(v.value_buffer);
             key_buffer = std::move(v.key_buffer);
-            mapper = std::move(v.mapper);
             offsets = std::move(v.offsets);
             copy_allocator = v.copy_allocator;
+            build_mapper();
+            v.mapper.clear();
         }
         return *this;
     }
@@ -301,8 +304,8 @@ namespace alib6::data {
             std::string_view segment{""};
         };
 
-        std::vector<Frame> frames;
-        std::vector<std::size_t> seps;
+        pmr::vector<Frame> frames(alloc_mem);
+        pmr::vector<std::size_t> seps(alloc_mem);
         pmr::string loc(alloc_mem);
 
         frames.emplace_back(&it.second(), 0, -1, "");
@@ -330,14 +333,14 @@ namespace alib6::data {
                 if (mode == FlattenTranslator::Type::Dots) {
                     if (d.depth > 1) loc.push_back('.');
                     if (d.index >= 0) {
-                        loc += alib6::ext::to_string(d.index);
+                        loc += alib6::ext::to_string(d.index, alloc_mem);
                     } else {
                         loc += d.segment;
                     }
                 } else { // JsonP
                     loc.push_back('/');
                     if (d.index >= 0) {
-                        loc += alib6::ext::to_string(d.index);
+                        loc += alib6::ext::to_string(d.index, alloc_mem);
                     } else {
                         for (char ch : d.segment) {
                             if (ch == '~') loc.append("~0");
@@ -360,7 +363,7 @@ namespace alib6::data {
                 const auto& obj = d.node->object();
                 frames.emplace_back(nullptr);
                 // 收集节点倒序压栈，保证遍历正序
-                std::vector<std::pair<std::string_view, const AData*>> entries;
+                pmr::vector<std::pair<std::string_view, const AData*>> entries(alloc_mem);
                 entries.reserve(obj.size());
                 for (auto p : obj) {
                     entries.emplace_back(p.first(), &p.second());

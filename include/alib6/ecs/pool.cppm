@@ -1,7 +1,7 @@
 /**
  * @file pool.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief ECS 组件存储池、依赖链元组与全 PMR 内存管理
+ * @brief PMR-backed ECS component storage pools and compile-time dependency stack / ECS 组件存储池、依赖链栈与全 PMR 内存管理 (alib6.ecs:pool)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -111,7 +111,9 @@ export namespace alib6::ecs {
     };
 
     /**
-     * @brief 具体类型组件池 (基于 FreelistLinearStorage 与 pmr::unordered_map 实现 O(1) 索引与紧凑存储)
+     * @brief Concrete typed component pool backed by FreelistLinearStorage and pmr::unordered_map / 具体类型组件池
+     * @tparam T Component type / 组件类型
+     * @note Both `data` and `mapper` allocate from `mem_res`; pool self-destruction calls `destroy_self(mem_res)` to deallocate via the injected PMR resource / 底层存储池、映射表及池自身均通过 `mem_res` 分配与销毁
      */
     template<class T>
     struct ComponentPool : public ComponentPoolBase {

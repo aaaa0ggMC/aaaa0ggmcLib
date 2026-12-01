@@ -1,3 +1,7 @@
+/**
+ * @file json.cpp
+ * @brief RapidJSON SAX parser bridge and iterative stack-based JSON dumper for `AData`. / 基于 RapidJSON SAX 解析器与迭代栈式 JSON 序列化器实现。
+ */
 #include <alib5/adata.h>
 #include <rapidjson/rapidjson.h>
 #include <rapidjson/reader.h>
@@ -60,6 +64,7 @@ namespace {
     }
 }
 
+/// @brief RapidJSON SAX event handler constructing an `AData` tree iteratively via `stack`. / RapidJSON SAX 事件处理器，通过显式栈迭代构造 `AData` 树。
 struct ADataHandler{
     // 与 alib6 一致：解析过程中的临时容器也使用 AData 的分配器，
     // 避免 parse 阶段逸出到全局堆。
@@ -338,7 +343,7 @@ JSON::DumpResult JSON::__internal_dump(__dump_fn fn,void * p, const dadata_t & r
                     });
                 }
                 std::sort(frames.begin(),frames.end(),[this](const ObjFrame & a,const ObjFrame & b){
-                    return !cfg.sort_object(a.name,b.name);
+                    return cfg.sort_object(b.name,a.name);
                 });
                 /// 倒着插入
                 // 这里把filter影响除去

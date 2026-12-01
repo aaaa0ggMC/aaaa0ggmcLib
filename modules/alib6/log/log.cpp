@@ -1,7 +1,7 @@
 /**
  * @file log.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief alib6 日志系统重型实现 (遵循 alib5 消息主遍历分发、static thread_local 复用、ANSI 颜色与后台消费者线程)
+ * @brief Implementation of alib6.log engine: TLS buffers, vDSO coarse clock formatting, ANSI console renderer, and async consumer threads / alib6 日志系统重型实现 (alib6.log)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -11,6 +11,7 @@
 module;
 #include <alib6/config.h>
 #include <climits>
+#include <charconv>
 #include <cstdio>
 #include <ctime>
 #include <stacktrace>
@@ -44,7 +45,13 @@ namespace alib6::log {
 
         if (cfg.gen_date) {
             static thread_local std::time_t old_time = 0;
+            #ifdef __linux__
+            std::timespec ts{};
+            ::clock_gettime(CLOCK_REALTIME_COARSE, &ts);
+            std::time_t rawtime = ts.tv_sec;
+            #else
             std::time_t rawtime = std::time(nullptr);
+            #endif
             if (rawtime != old_time) {
                 struct tm ptminfo{};
                 #ifdef _WIN32
@@ -80,32 +87,47 @@ namespace alib6::log {
 
         if (generated) return scomposed();
 
-        scomposed().clear();
-        if (scomposed().capacity() < compose_str_resize) {
-            scomposed().reserve(compose_str_resize);
+        auto& out = scomposed();
+        out.clear();
+        if (out.capacity() < compose_str_resize) {
+            out.reserve(compose_str_resize);
         }
 
         if (cfg.gen_date) {
-            std::format_to(std::back_inserter(scomposed()), "[{}]", sdate());
+            out.push_back('[');
+            out.append(sdate());
+            out.push_back(']');
         }
         if (cfg.out_level && cfg.level_cast) {
-            std::format_to(std::back_inserter(scomposed()), "[{}]", cfg.level_cast(level));
+            out.push_back('[');
+            out.append(cfg.level_cast(level));
+            out.push_back(']');
         }
         if (cfg.out_header && !header.empty()) {
-            std::format_to(std::back_inserter(scomposed()), "[{}]", header);
+            out.push_back('[');
+            out.append(header);
+            out.push_back(']');
         }
         if (cfg.gen_time) {
-            std::format_to(std::back_inserter(scomposed()), "[{:.2f}ms]", timestamp);
+            out.push_back('[');
+            char buf[32];
+            auto res = std::to_chars(buf, buf + sizeof(buf), timestamp, std::chars_format::fixed, 2);
+            out.append(buf, static_cast<usize>(res.ptr - buf));
+            out.append("ms]");
         }
         if (cfg.gen_thread_id) {
-            std::format_to(std::back_inserter(scomposed()), "[TID{:x}]", thread_id);
+            out.append("[TID");
+            char buf[32];
+            auto res = std::to_chars(buf, buf + sizeof(buf), thread_id, 16);
+            out.append(buf, static_cast<usize>(res.ptr - buf));
+            out.push_back(']');
         }
-        scomposed().append(": ");
-        scomposed().append(body);
-        scomposed().append(cfg.separator);
+        out.append(": ");
+        out.append(body);
+        out.append(cfg.separator);
 
         generated = true;
-        return scomposed();
+        return out;
     }
 
     // ==================== log_bin 实现 ====================
@@ -387,14 +409,16 @@ namespace alib6::log {
     Logger::Logger(const LoggerConfig& cfg, memory_resource* mem)
         : config(cfg)
         , mem_res(mem)
+        , msg_pool_res(mem)
+        , pool_res(mem)
         , targets(mem)
         , search_targets(mem)
         , filters(mem)
         , search_filters(mem)
         , header_pool(mem)
-        , messages(mem)
+        , messages(&msg_pool_res)
         , logger_running(true)
-        , start_time(std::chrono::steady_clock::now()) {
+        , start_time_ns(LogMsg::now_coarse_ns()) {
         back_pressure_threshold = static_cast<usize>(config.back_pressure_multiply) *
                                   config.fetch_message_count_max *
                                   std::max(1u, config.consumer_count);
@@ -402,7 +426,10 @@ namespace alib6::log {
     }
 
     Logger::~Logger() {
-        logger_running = false;
+        {
+            std::lock_guard<std::mutex> lock(msg_lock);
+            logger_running.store(false, std::memory_order_release);
+        }
         cv.notify_all();
         consumers.clear(); // 等待所有 jthread 退出
         flush();
@@ -421,11 +448,15 @@ namespace alib6::log {
         while (true) {
             {
                 std::unique_lock<std::mutex> lock(msg_lock);
-                cv.wait(lock, [this] {
-                    return !messages.empty() || !logger_running;
-                });
+                if (messages.empty() && logger_running.load(std::memory_order_acquire)) {
+                    ++waiting_consumers;
+                    cv.wait(lock, [this] {
+                        return !messages.empty() || !logger_running.load(std::memory_order_acquire);
+                    });
+                    --waiting_consumers;
+                }
 
-                if (!logger_running && messages.empty()) {
+                if (!logger_running.load(std::memory_order_acquire) && messages.empty()) {
                     return;
                 }
 
@@ -433,7 +464,6 @@ namespace alib6::log {
                     static_cast<usize>(config.fetch_message_count_max),
                     messages.size()
                 );
-                target_batch.clear();
                 for (usize i = 0; i < fetch_size; ++i) {
                     target_batch.push_back(std::move(messages.front()));
                     messages.pop_front();
@@ -441,20 +471,19 @@ namespace alib6::log {
                 message_size.fetch_sub(fetch_size, std::memory_order::relaxed);
                 active_consumers.fetch_add(1, std::memory_order::relaxed);
 
-                if (config.consumer_count > 1 && !messages.empty()) {
+                if (config.consumer_count > 1 && waiting_consumers > 0 && !messages.empty()) {
                     cv.notify_one();
                 }
             }
 
             write_messages(std::span(target_batch), false);
-            {
-                // active_consumers 是原子的，但"减到 0"与"flush() 检查谓词后进入
-                // 等待"之间没有锁做序，会丢唤醒让 flush 永久卡住。用 msg_lock 做序，
-                // 唤醒放到锁外。
+            target_batch.clear();
+            active_consumers.fetch_sub(1, std::memory_order_seq_cst);
+            if (waiting_flush.load(std::memory_order_seq_cst) > 0) [[unlikely]] {
+                // Serialize flush() wakeup under msg_lock only when a caller is actively waiting in flush().
                 std::lock_guard<std::mutex> lock(msg_lock);
-                active_consumers.fetch_sub(1, std::memory_order::relaxed);
+                cv_flush.notify_all();
             }
-            cv_flush.notify_all();
         }
     }
 
@@ -478,60 +507,68 @@ namespace alib6::log {
     }
 
     void Logger::flush_targets() {
-        // 与 write_messages 同样的快照语义：拷贝在锁内，flush 在锁外。
-        std::vector<std::shared_ptr<LogTarget>> local_targets;
+        // 与 write_messages 同样的快照语义：拷贝在锁内，flush 在锁外，复用 thread_local 缓冲避免逐次堆分配。
+        static thread_local std::vector<std::shared_ptr<LogTarget>> tl_targets;
+        tl_targets.clear();
         {
             std::lock_guard<std::mutex> lock(mod_lock);
-            local_targets.assign(targets.begin(), targets.end());
+            tl_targets.assign(targets.begin(), targets.end());
         }
-        for (auto& target : local_targets) {
+        for (auto& target : tl_targets) {
             if (target && target->enabled) {
                 target->flush();
             }
         }
+        tl_targets.clear();
     }
 
     void Logger::flush() {
         if (config.consumer_count > 0) {
             std::unique_lock<std::mutex> lock(msg_lock);
+            waiting_flush.fetch_add(1, std::memory_order_seq_cst);
             cv.notify_all();
             cv_flush.wait(lock, [this] {
-                return messages.empty() && active_consumers.load(std::memory_order::relaxed) == 0;
+                return messages.empty() && active_consumers.load(std::memory_order_seq_cst) == 0;
             });
+            waiting_flush.fetch_sub(1, std::memory_order_relaxed);
         } else {
-            std::vector<LogMsg> msgs;
+            static thread_local std::vector<LogMsg> msgs;
             while (true) {
                 usize count = fetch_messages(msgs);
                 if (count == 0) break;
                 write_messages(std::span(msgs).subspan(0, count), false);
             }
+            msgs.clear();
         }
         flush_targets();
     }
 
     void Logger::write_messages(std::span<LogMsg> msgs, bool autoflush) {
-        // 沿用 alib5 的分发语义：每个 target 拷一份 shared_ptr，写的过程中
-        // remove_mod 只是从注册表摘链，对象由这份引用保活。
-        // 与 alib5 唯一的差别是拷贝在 mod_lock 内完成 —— 注册表本身也是共享可变
-        // 状态，无锁读 size()/槽位会与 erase 的移位和析构撞车（shared_ptr 只保对象，
-        // 不保容器槽位）。锁外再遍历，慢速 IO 不会阻塞 add/remove_mod。
-        std::vector<std::shared_ptr<LogTarget>> local_targets;
-        std::vector<std::shared_ptr<LogFilter>> local_filters;
-        {
-            std::lock_guard<std::mutex> lock(mod_lock);
-            local_targets.assign(targets.begin(), targets.end());
-            local_filters.assign(filters.begin(), filters.end());
+        if (has_filters.load(std::memory_order_acquire)) {
+            static thread_local std::vector<std::shared_ptr<LogFilter>> tl_filters;
+            tl_filters.clear();
+            {
+                std::lock_guard<std::mutex> lock(mod_lock);
+                tl_filters.assign(filters.begin(), filters.end());
+            }
+            if (!tl_filters.empty()) {
+                for (auto& msg : msgs) {
+                    if (!msg.m_nice_one) continue;
+                    for (auto& filter : tl_filters) {
+                        if (!filter || !filter->enabled) continue;
+                        msg.m_nice_one = filter->filter(msg);
+                        if (!msg.m_nice_one) break;
+                    }
+                }
+                tl_filters.clear();
+            }
         }
 
-        if (!local_filters.empty()) {
-            for (auto& msg : msgs) {
-                if (!msg.m_nice_one) continue;
-                for (auto& filter : local_filters) {
-                    if (!filter || !filter->enabled) continue;
-                    msg.m_nice_one = filter->filter(msg);
-                    if (!msg.m_nice_one) break;
-                }
-            }
+        static thread_local std::vector<std::shared_ptr<LogTarget>> tl_targets;
+        tl_targets.clear();
+        {
+            std::lock_guard<std::mutex> lock(mod_lock);
+            tl_targets.assign(targets.begin(), targets.end());
         }
 
         // 关键：按 message 作为外层主遍历，先执行 build_on_consumer，所有 target 共享由 static thread_local 生成的 composed
@@ -539,12 +576,13 @@ namespace alib6::log {
             if (!msg.m_nice_one) continue;
             msg.build_on_consumer();
 
-            for (auto& target : local_targets) {
+            for (auto& target : tl_targets) {
                 if (target && target->enabled) {
                     target->write(msg);
                 }
             }
         }
+        tl_targets.clear();
 
         if (autoflush) {
             flush_targets();
@@ -558,25 +596,26 @@ namespace alib6::log {
         const LogMsgConfig& cfg,
         pmr::vector<LogCustomTag>* tags
     ) {
-        // 生产端 pre_filter 也要快照：filters 是共享可变注册表，无锁遍历同样会撞 erase。
-        std::vector<std::shared_ptr<LogFilter>> local_filters;
-        {
+        // 无过滤器快速路径：pre_filter 直接在 mod_lock 下只读判定，消除逐条 shared_ptr 引用计数原子乒乓
+        if (has_filters.load(std::memory_order_acquire)) {
             std::lock_guard<std::mutex> lock(mod_lock);
-            local_filters.assign(filters.begin(), filters.end());
-        }
-
-        for (auto& filter : local_filters) {
-            if (filter && filter->enabled) {
-                if (!filter->pre_filter(level, body, cfg)) return false;
+            for (const auto& filter : filters) {
+                if (filter && filter->enabled) {
+                    if (!filter->pre_filter(level, body, cfg)) {
+                        return false;
+                    }
+                }
             }
         }
 
         if (config.consumer_count > 0) {
+            LogMsg prepared(head, level, std::move(body), cfg, tags);
+            prepared.build_on_producer(start_time_ns);
             usize cur_size = 0;
+            bool need_notify = false;
             {
                 std::lock_guard<std::mutex> lock(msg_lock);
-                auto& msg = messages.emplace_back(head, level, std::move(body), cfg, tags);
-                msg.build_on_producer(start_time);
+                messages.emplace_back(std::move(prepared));
                 cur_size = message_size.fetch_add(1, std::memory_order::relaxed) + 1;
 
                 if (cur_size > config.maximum_message_count) [[unlikely]] {
@@ -589,8 +628,9 @@ namespace alib6::log {
                     message_size.store(messages.size(), std::memory_order::relaxed);
                     cur_size = messages.size();
                 }
+                need_notify = (waiting_consumers > 0);
             }
-            cv.notify_one();
+            if (need_notify) cv.notify_one();
 
             if (config.enable_back_pressure && cur_size >= back_pressure_threshold) {
                 static thread_local std::vector<LogMsg> digest_batch;
@@ -601,36 +641,35 @@ namespace alib6::log {
                     active_consumers.fetch_add(1, std::memory_order::relaxed);
                     write_messages(std::span(digest_batch).subspan(0, count), false);
                     digest_batch.clear();
-                    {
+                    active_consumers.fetch_sub(1, std::memory_order_seq_cst);
+                    if (waiting_flush.load(std::memory_order_seq_cst) > 0) [[unlikely]] {
                         std::lock_guard<std::mutex> lock(msg_lock);
-                        active_consumers.fetch_sub(1, std::memory_order::relaxed);
+                        cv_flush.notify_all();
                     }
-                    cv_flush.notify_all();
                 }
             }
         } else {
             // 同步模式
             LogMsg msg(head, level, std::move(body), cfg, tags);
-            msg.build_on_producer(start_time);
+            msg.build_on_producer(start_time_ns);
             write_messages(std::span(&msg, 1), false);
         }
         return true;
     }
 
     bool Logger::push_message(int level, std::string_view header, std::string_view body, const LogMsgConfig& cfg) {
-        pmr::string str(body, mem_res);
+        pmr::string str(body, &pool_res);
         return push_message_pmr(level, header, std::move(str), cfg);
     }
 
     std::string_view Logger::register_header(std::string_view val) {
         if (val.empty()) return "";
         std::lock_guard<std::mutex> lock(header_pool_lock);
-        pmr::string s(val, mem_res);
-        auto it = header_pool.find(s);
+        auto it = header_pool.find(val);
         if (it != header_pool.end()) {
             return *it;
         }
-        return *header_pool.emplace(std::move(s)).first;
+        return *header_pool.emplace(pmr::string(val, mem_res)).first;
     }
 
 } // namespace alib6::log

@@ -1,962 +1,161 @@
-# aalgorithm 各算法的时间复杂度的简要测试
+# `alib5::algo` — 排序与模式匹配算法库
 
-- [aalgorithm 各算法的时间复杂度的简要测试](#aalgorithm-各算法的时间复杂度的简要测试)
-  - [前言](#前言)
-    - [测试平台](#测试平台)
-    - [Log](#log)
-  - [冒泡排序](#冒泡排序)
-    - [基础信息](#基础信息)
-    - [Code](#code)
-    - [执行结果](#执行结果)
-  - [鸡尾酒排序](#鸡尾酒排序)
-    - [基础信息](#基础信息-1)
-    - [Code](#code-1)
-    - [执行结果](#执行结果-1)
-  - [梳排序](#梳排序)
-    - [基础信息](#基础信息-2)
-    - [Code](#code-2)
-    - [执行结果](#执行结果-2)
-  - [地精排序](#地精排序)
-    - [基础信息](#基础信息-3)
-    - [Code](#code-3)
-    - [执行结果](#执行结果-3)
-  - [奇偶排序](#奇偶排序)
-    - [基础信息](#基础信息-4)
-    - [Code](#code-4)
-    - [执行结果](#执行结果-4)
-  - [选择排序](#选择排序)
-    - [基础信息](#基础信息-5)
-    - [Code](#code-5)
-    - [执行结果](#执行结果-5)
-  - [插入排序](#插入排序)
-    - [基础信息](#基础信息-6)
-    - [Code](#code-6)
-    - [执行结果](#执行结果-6)
-  - [希尔排序(Div2处理)](#希尔排序div2处理)
-    - [基础信息](#基础信息-7)
-    - [Code](#code-7)
-    - [执行结果](#执行结果-7)
-  - [希尔排序(Knuth序列)](#希尔排序knuth序列)
-    - [基础信息](#基础信息-8)
-    - [Code](#code-8)
-    - [执行结果](#执行结果-8)
-  - [希尔排序(Hibbard序列)](#希尔排序hibbard序列)
-    - [基础信息](#基础信息-9)
-    - [Code](#code-9)
-    - [执行结果](#执行结果-9)
-  - [快排+Lomuto分区策略](#快排lomuto分区策略)
-    - [基础信息](#基础信息-10)
-    - [Code](#code-10)
-    - [执行结果](#执行结果-10)
-  - [快排+Hoare分区策略](#快排hoare分区策略)
-    - [基础信息](#基础信息-11)
-    - [Code](#code-11)
-    - [执行结果](#执行结果-11)
-  - [快排+MedianOfThree分区(Hoare改进)策略](#快排medianofthree分区hoare改进策略)
-    - [基础信息](#基础信息-12)
-    - [Code](#code-12)
-    - [执行结果](#执行结果-12)
-  - [std::sort](#stdsort)
-    - [基础信息](#基础信息-13)
-    - [Code](#code-13)
-    - [执行结果](#执行结果-13)
-  - [猴子排序(bozo)](#猴子排序bozo)
-    - [基础信息](#基础信息-14)
-    - [Code](#code-14)
-    - [执行结果](#执行结果-14)
-  - [睡眠排序](#睡眠排序)
-    - [基础信息](#基础信息-15)
-    - [Code](#code-15)
-    - [执行结果](#执行结果-15)
-  - [测试程序](#测试程序)
+> **头文件 / Header**: `#include <alib5/aalgorithm.h>`（聚合 `algorithm/sort.h` 与 `algorithm/search.h`）  
+> **核心命名空间**: `alib5::algo::sort`、`alib5::algo::search`  
+> **测试覆盖 / Tests**: `tests/alib5/test_algo.cpp`
 
-## 前言
-- 这个文件并非单纯性能测试,虽然你能大致上看出性能差距
-- 使用的数据为随机的,因此显然没比较最好最坏情况,这里便是尝试拟合一般情况下的时间复杂度
-- 前面几行为对模型进行R^2排序,后面两行第一行为在当前数据下N^a拟合的a的值,后面的EstimatedModel为根据a进行简要拟合
-- 对于大部分算法不具备证明意义,比如Hoare显示是O(N)但是R^2排序下O(N logN)还是比O(N)优先
-- 数据量不是很大,最大也就2^24个int,但是我觉得在查看时间复杂度情况上已经有点说服力了
+---
 
-### 测试平台
-- AMD Ryzen 9 8945HX (32) @ 5.46 GHz
-- gcc (GCC) 16.1.1 20260625
-- XMake Release Library(aalgorithm由于是单纯模板库因此不需要考虑aaaa0ggmcLib的问题) + CMake Release App
-- 由于为了降低噪音,开的是省电模式,但是都一样
+## 1. 模块布局与核心概念
 
-### Log
-- 代码没clear,数据似乎要重新测 2026/03/25
-- 重测完毕 2026/03/26
-- 由于代码组织有些改动因此重测 2026/07/16 
+`alib5` 算法库采用纯头文件模板实现，接口贴近 STL 迭代器风格，同时提供**交换过程注入追踪（Swap/Move Injection）**与**PMR 可注入 KMP 模式上下文**能力：
 
-## 冒泡排序
-### 基础信息
-- 经过优化的版本,在一次冒泡没有数据后会提前剪枝走掉
-- 期待时间复杂的O(N^2)
-### Code
+- `include/alib5/aalgorithm.h`：统一聚合入口
+- `include/alib5/algorithm/sort.h`：聚合 9 种常规随机访问排序算法；定义 `ALIB5_ALGO_ENABLE_ENTERTAIN` 后额外引入 `bozo` 与 `sleep`
+- `include/alib5/algorithm/sorts/base.h`：聚合 `bases/pos_iterator.h`（`InjectPosIterator`）与 `bases/wrapper_concepts.h`（`IsCompareFn`, `IsInjectFn`, `IsRandomAccessIterator`, `wrap_compare`, `wrap_inject`, `make_inject_iterator`）
+- `include/alib5/algorithm/search.h`：聚合 `searches/base.h`（`search_npos`, `IsGenericIterator`, `IsComparableIterators`）、`searches/plain.h` 与 `searches/kmp.h`
+
+---
+
+## 2. 排序算法 (`alib5::algo::sort`)
+
+### 2.1 通用函数签名与 `InjectPosIterator` 机制
+
+所有比较排序算法统一采用如下签名形式：
+
 ```cpp
-using namespace algo::sort;
-bubble(wait_sort.begin(), wait_sort.end(),std::less<int>());
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━━━┓
-┋ Name          ┊ bubble ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┫
-┋ Rows          ┊ 16     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5      ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5      ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━┛
-...
-Progress: 16/16 (100%) 68978.69ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.9999225466940953  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.985669710915342   ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.9366172783102321  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.9163472518672481  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.27754294202796453 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 2.0024614330094903  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N^2)              ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━┛
+template<
+    /* 算法专属模板参数（如 PartitionMethod / ShellGapType / GapFactor） */,
+    IsRandomAccessIterator IterType,
+    IsCompareFn<typename std::iterator_traits<IterType>::value_type> CompareFn,
+    IsInjectFn InjectFn = std::nullptr_t
+>
+void sort_fn(
+    IterType i_begin,
+    IterType i_end,
+    CompareFn&& i_compare,
+    bool reverse = false,
+    InjectFn&& i_inject = nullptr
+);
 ```
 
-## 鸡尾酒排序
-### 基础信息
-- 挺标准的,没啥优化
-- 期待时间复杂度O(N^2)
-### Code
-```cpp
-using namespace algo::sort;
-cocktail(wait_sort.begin(), wait_sort.end(),std::less<int>());
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━┓
-┋ Name          ┊ cocktail ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┫
-┋ Rows          ┊ 16       ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5        ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5        ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━┛
-...
-Progress: 16/16 (100%) 31869.22ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.9975863178821155 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.993550288282942  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.9178015390942106 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.8956633532094226 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.2616763151101946 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 1.998232157467634  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N^2)             ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━┛
-```
+- **`reverse`**：为 `true` 时通过 `wrap_compare` 动态反转为 `compare(b, a)` 实现降序排序，无需改写比较器。
+- **`i_inject`（零开销特化）**：
+  - 当传入 `nullptr`（默认）时，`InjectPosIterator<IterType, std::nullptr_t>` 在编译期特化为无索引计数器的直通包装器，`wrap_inject` 在编译期消除回调调用，**零额外性能损失**。
+  - 当传入回调 `(std::size_t prev_idx, std::size_t aft_idx)` 时，适用于排序可视化、交换次数统计或伴随数组同步置换（注意：插入/希尔排序为元素平移语义，传入 `(src_idx, dst_idx)`）。
 
-## 梳排序
-### 基础信息
-- 挺标准的,没啥优化
-### Code
-```cpp
-using namespace algo::sort;
-comb(wait_sort.begin(), wait_sort.end(),std::less<int>());
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━┓
-┋ Name          ┊ comb ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┫
-┋ Rows          ┊ 24   ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5    ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5    ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━┛
-...
-Progress: 16/24 (66%) 99.89ms
-Progress: 20/24 (83%) 1862.67ms
-Progress: 24/24 (100%) 34846.40ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.9999732814518012 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.9991010411578082 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.9345699419610712 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.8616564751398261 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.3131277981146019 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 1.0606941584853444 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N logN)          ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━┛
-```
+### 2.2 算法清单与头文件映射
 
-## 地精排序
-### 基础信息
-- 挺标准的,没啥优化
-### Code
-```cpp
-using namespace algo::sort;
-gnome(wait_sort.begin(), wait_sort.end(),std::less<int>());
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━━┓
-┋ Name          ┊ gnome ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┫
-┋ Rows          ┊ 16    ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5     ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━┛
-...
-Progress: 16/16 (100%) 207736.38ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.9999993457968723 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.9837233250285402 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.9400365262464819 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.9201562721798694 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.280710439487669  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 1.9826974111630415 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N^2)             ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━┛
-```
+| 算法 | 头文件 (`algorithm/sorts/random_access/`) | 平均复杂度 | 最坏复杂度 | 额外空间 | 特性与可选策略 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `bubble` | `bubble.h` | $O(N^2)$ | $O(N^2)$ | $O(1)$ | 稳定；单轮无交换提前剪枝退出 |
+| `cocktail` | `cocktail.h` | $O(N^2)$ | $O(N^2)$ | $O(1)$ | 稳定；双向交替冒泡 |
+| `comb` | `comb.h` | $O(N \log N)$ | $O(N^2)$ | $O(1)$ | 不稳定；模板参数 `float GapFactor = 1.247f`（要求 `> 1`） |
+| `gnome` | `gnome.h` | $O(N^2)$ | $O(N^2)$ | $O(1)$ | 稳定；类似插入的单游标冒泡 |
+| `insertion` | `insertion.h` | $O(N^2)$ | $O(N^2)$ | $O(1)$ | 稳定；移动赋值优化，近有序数据极快 |
+| `odd_even` | `odd_even.h` | $O(N^2)$ | $O(N^2)$ | $O(1)$ | 稳定；奇偶交替扫描 |
+| `selection` | `selection.h` | $O(N^2)$ | $O(N^2)$ | $O(1)$ | 不稳定；每轮最多一次交换 |
+| `shell<GapType>` | `shell.h` | $O(N^{1.3}) \sim O(N \log N)$ | $O(N^2)$ | $O(1)$ | 不稳定；支持 `ShellGapType::{Div2, Knuth, Hibbard}`（默认 `Div2`） |
+| `quick<PartitionMethod>` | `quick.h` | $O(N \log N)$ | $O(N^2)$ | $O(\log N)$ | 迭代栈实现（非递归，预留 256 节点）；策略：`PartitionMedianThree`（默认）、`PartitionHoare`（追踪枢轴位置）、`PartitionLomuto` |
+| `bozo` *(娱乐)* | `bozo.h` | $O(N \cdot N!)$ | 无界 | $O(1)$ | 需定义 `ALIB5_ALGO_ENABLE_ENTERTAIN`；模板参数 `SwapsBetweenChecks = 31`（建议奇数） |
+| `sleep` *(娱乐)* | `sleep.h` | 依赖调度器 | — | $O(N)$ | 需定义 `ALIB5_ALGO_ENABLE_ENTERTAIN`；不支持 `CompareFn` 与 `inject`，每元素启 `std::jthread`，非正数截断为 0 睡眠 |
 
-## 奇偶排序
-### 基础信息
-- 挺标准的,没啥优化
-### Code
-```cpp
-using namespace algo::sort;
-odd_even(wait_sort.begin(), wait_sort.end(),std::less<int>());
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━┓
-┋ Name          ┊ odd_even ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┫
-┋ Rows          ┊ 16       ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5        ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5        ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━┛
-...
-Progress: 16/16 (100%) 46493.75ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.9999990136691022 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.9836886228285305 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.9402186075653888 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.9203783826526517 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.2811555971922201 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 1.9414140743003434 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N^2)             ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━
-```
+### 2.3 边界安全性修复记录 (`quick.h`)
 
-## 选择排序
-### 基础信息
-- 挺标准的,没啥优化
-- 期待时间复杂度O(N^2)
-### Code
-```cpp
-using namespace algo::sort;
-selection(wait_sort.begin(), wait_sort.end(),std::less<int>());
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━┓
-┋ Name          ┊ selection ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Rows          ┊ 16        ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5         ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5         ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━┛
-...
-Progress: 16/16 (100%) 30118.00ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.9999972715298867  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.9839187948915213  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.9397471090850634  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.9198396521973076  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.28054118921676924 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 1.9858231648919191  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N^2)              ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━┛
-```
+- 在 `quick()` 入口新增 `if (std::distance(begin, end) <= 1) return;` 提前返回，消除空区间或单元素区间执行 `end - 1` 导致的迭代器越界未定义行为（UB）。
+- 在 `PartitionLomuto::partition` 中将子区间判断改写为 `if (i - low > 1)` 与 `if (high - i > 1)`，在 `PartitionHoare::partition` 中增加 `if (h > low) --h; else break;`，彻底消除构造 `begin - 1` 越界迭代器的 UB。
 
-## 插入排序
-### 基础信息
-- 挺标准的插入排序
-- 期待O(N^2)
-### Code
 ```cpp
-insertion(wait_sort.begin(), wait_sort.end(),std::less<int>());
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━┓
-┋ Name          ┊ insertion ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Rows          ┊ 16        ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5         ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5         ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━┛
-...
-Progress: 16/16 (100%) 7907.61ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.9999945194762792  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.983769191146862   ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.9400345274227385  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.9201757893700392  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.28105887132040674 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 1.9480698456936891  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N^2)              ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━┛
-```
-
-## 希尔排序(Div2处理)
-### 基础信息
-- 没啥
-- 期待小于2的 N^a
-### Code
-```cpp
-using namespace algo::sort;
-shell<ShellGapType::Div2>(wait_sort.begin(), wait_sort.end(),std::less<int>());    
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┋ Name          ┊ shell<ShellGapType::Div2> ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Rows          ┊ 20                        ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5                         ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5                         ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-...
-Progress: 16/20 (80%) 344.24ms
-Progress: 20/20 (100%) 20224.62ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                    ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.9865140279120103     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.9784894434817433     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.9692189622508123     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.9098510280787361     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.2937062209295374     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 1.432431111877427      ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N^1.432431111877427) ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━━━━┛
-```
-
-## 希尔排序(Knuth序列)
-### 基础信息
-- 没啥
-- 期待小于2的 N^a
-### Code
-```cpp
-using namespace algo::sort;
-shell<ShellGapType::Knuth>(wait_sort.begin(), wait_sort.end(),std::less<int>());
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┋ Name          ┊ shell<ShellGapType::Knuth> ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Rows          ┊ 20                         ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5                          ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5                          ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-...
-Progress: 16/20 (80%) 181.91ms
-Progress: 20/20 (100%) 4011.32ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.9997197471601612 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.9975313286809554 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.9438584744483751 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.8741598127391715 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.3525548262220525 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 1.1711845863748387 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N logN)          ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━┛
-```
-
-## 希尔排序(Hibbard序列)
-### 基础信息
-- 没啥
-- 期待小于2的 N^a
-### Code
-```cpp
-using namespace algo::sort;
-shell<ShellGapType::Hibbard>(wait_sort.begin(), wait_sort.end(),std::less<int>());
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┋ Name          ┊ shell<ShellGapType::Hibbard> ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Rows          ┊ 20                           ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5                            ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5                            ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-...
-Progress: 16/20 (80%) 242.60ms
-Progress: 20/20 (100%) 6479.32ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.9917125832389614  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.9851920798430458  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.9727267312107237  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.9195696421727885  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.31963875182151613 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 1.1989387299943444  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N logN)           ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━┛
-```
-
-## 快排+Lomuto分区策略
-### 基础信息
-- 没啥
-- 期待O(N logN)
-### Code
-```cpp
-using namespace algo::sort;
-quick<PartitionLomuto>(wait_sort.begin(), wait_sort.end(),std::less<int>());
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━┓
-┋ Name          ┊ quick<PartitionLomuto> ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Rows          ┊ 24                     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5                      ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5                      ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━━━━┛
-...
-Progress: 16/24 (66%) 119.97ms
-Progress: 20/24 (83%) 2377.95ms
-Progress: 24/24 (100%) 45897.02ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.9999726197235472 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.9989801809612677 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.9354587416052927 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.8628220530115523 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.3114645869104832 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 1.0734382571734136 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N logN)          ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━┛
-```
-
-## 快排+Hoare分区策略
-### 基础信息
-- 没啥
-- 期待O(N logN)
-### Code
-```cpp
-using namespace algo::sort;
-quick<PartitionHoare>(wait_sort.begin(), wait_sort.end(),std::less<int>());
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━┓
-┋ Name          ┊ quick<PartitionHoare> ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Rows          ┊ 24                    ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5                     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5                     ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━━━┛
-...
-Progress: 16/24 (66%) 141.65ms
-Progress: 20/24 (83%) 2728.29ms
-Progress: 24/24 (100%) 50645.62ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.999977601534758  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.9993492375229728 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.9323752441307428 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.858718305789924  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.3151622494262033 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 1.0624889590302469 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N logN)          ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━┛
-```
-
-## 快排+MedianOfThree分区(Hoare改进)策略
-### 基础信息
-- 没啥
-- 期待O(N logN)
-### Code
-```cpp
-using namespace algo::sort;
-quick<PartitionMedianThree>(wait_sort.begin(), wait_sort.end(),std::less<int>());
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┋ Name          ┊ quick<PartitionMedianThree> ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Rows          ┊ 24                          ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5                           ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5                           ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-...
-Progress: 16/24 (66%) 144.15ms
-Progress: 20/24 (83%) 2755.63ms
-Progress: 24/24 (100%) 52334.25ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.9999948300246969 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.9992874068849279 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.932700354356445  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.8589718648773279 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.3137495490120206 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 1.0658452500932893 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N logN)          ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━┛
-```
-
-## std::sort
-### 基础信息
-- 没啥
-- 预期O(N logN)
-### Code
-```cpp
-std::sort(wait_sort.begin(), wait_sort.end(),std::less<int>());
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━┓
-┋ Name          ┊ std::sort ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Rows          ┊ 24        ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5         ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5         ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━┛
-...
-Progress: 16/24 (66%) 110.62ms
-Progress: 20/24 (83%) 2198.68ms
-Progress: 24/24 (100%) 41723.54ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.9999642764811224  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.9994420496750808  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.9304775825704883  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.8555668302860387  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.31480090536969424 ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 1.0734304098070835  ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N logN)           ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━┛
-```
-
-## 猴子排序(bozo)
-### 基础信息
-- 没啥,碰运气
-### Code
-```cpp
-algo::sort::bozo(wait_sort.begin(), wait_sort.end(),std::less<int>());
-```
-### 执行结果
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━┓
-┋ Name          ┊ bozo ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┫
-┋ Rows          ┊ 3    ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5    ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5    ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━┛
-Progress: 1/3 (33%) 0.77ms
-Progress: 2/3 (66%) 1.52ms
-Progress: 3/3 (100%) 291.15ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                    ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.9897733413656753     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.9643728361021155     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.930531849568518      ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.8930023879142855     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.7502033761784735     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 8.743648618230269      ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N^8.743648618230269) ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━━━━┛
-```
-
-## 睡眠排序
-### 基础信息
-- You know I'm waiting (the system)
-- The rearranger
-- I'm always a stranger
-### Code
-因为机制问题,不支持设置compare函数
-以及调整了测试程序,rng范围为\[0,100\](不然这辈子别相等结果)
-```cpp
-algo::sort::sleep(wait_sort.begin(), wait_sort.end());
-```
-### 执行结果
-(其实是完全不可信的,当娱乐就行了)
-```txt
-┏━━━━━━━━━━━━━━━┳━━━━━━━┓
-┋ Name          ┊ sleep ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┫
-┋ Rows          ┊ 3     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┫
-┋ DifferentData ┊ 5     ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┫
-┋ Repeat        ┊ 5     ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━┛
-Progress: 1/3 (33%) 1459.33ms
-Progress: 2/3 (66%) 3490.45ms
-Progress: 3/3 (100%) 5619.78ms
-┏━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┋ Model         ┊ R^2                      ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(log N)      ┊ 0.8572611671861057       ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N)          ┊ 0.7019105885165423       ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N log N)    ┊ 0.6394515985962673       ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^2)        ┊ 0.5643186630048235       ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ O(N^3)        ┊ 0.47591607944595044      ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ N^a           ┊ 0.06815054727043644      ┋
-┣┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈╋┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┫
-┋ EstimateModel ┊ O(N^0.06815054727043644) ┋
-┗━━━━━━━━━━━━━━━┻━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-```
-
-## 测试程序
-```cpp
-#define ALIB5_ALGO_ENABLE_ENTERTAIN
-#include <alib5/alogger.h>
 #include <alib5/aalgorithm.h>
-#include <alib5/compact/make_table.h>
-#include <random>
 #include <vector>
-#include <cmath>
-#include <string>
-#include <queue>
+#include <functional>
 
-using namespace alib5;
 using namespace alib5::algo;
 
-double calculate_r2(const std::vector<double>& x, const std::vector<double>& y){
-    if(x.size() != y.size() || x.empty()) return 0.0;
-    size_t n = x.size();
-    
-    double sum_x = 0, sum_y = 0, sum_xy = 0, sum_xx = 0, sum_yy = 0;
-    for(size_t i = 0; i < n; ++i){
-        sum_x += x[i];
-        sum_y += y[i];
-        sum_xy += x[i] * y[i];
-        sum_xx += x[i] * x[i];
-        sum_yy += y[i] * y[i];
-    }
-    double numerator = (n * sum_xy - sum_x * sum_y);
-    double denominator = (n * sum_xx - sum_x * sum_x) * (n * sum_yy - sum_y * sum_y);
-    
-    if(denominator <= 0.0) return 0.0; 
-    return (numerator * numerator) / denominator; 
-}
-
-double calculate_slope(const std::vector<double>& x, const std::vector<double>& y) {
-    if(x.size() != y.size() || x.size() < 2) return 0.0;
-    size_t n = x.size();
-    
-    double sum_x = 0, sum_y = 0, sum_xy = 0, sum_xx = 0;
-    for(size_t i = 0; i < n; ++i){
-        sum_x += x[i];
-        sum_y += y[i];
-        sum_xy += x[i] * y[i];
-        sum_xx += x[i] * x[i];
-    }
-    
-    double denominator = (n * sum_xx - sum_x * sum_x);
-    if(denominator == 0.0) return 0.0;
-    
-    return (n * sum_xy - sum_x * sum_y) / denominator;
-}
-
-struct ModelResult{
-    std::string model_name;
-    double r_squared;
-
-    bool operator<(const ModelResult& other) const {
-        return r_squared < other.r_squared; 
-    }
-};
-
-constexpr size_t rows = 3;
-constexpr size_t times = 5;
-constexpr size_t sort_times = 5;
 int main() {
-    Clock global;
-    std::vector<int> wait_sort;
-    
-    #define FN bozo
-    #define STR(X) #X
-    #define SFN(X) STR(X)
-    constexpr static std::string_view name = SFN(FN);
-    auto func = [&] {
-        using namespace algo::sort;
-        FN(wait_sort.begin(), wait_sort.end(),std::less<int>());
-    };
+    std::vector<int> data = {9, 4, 7, 2, 8, 1, 5};
 
-    log_table info([](auto & op){
-        op[99][0] << "Name";
-        op[99][1] << name;
-        
-        op[100][0] << "Rows";
-        op[100][1] << rows;
-        
-        op[101][0] << "DifferentData";
-        op[101][1] << times;
-        
-        op[102][0] << "Repeat";
-        op[102][1] << sort_times;
-    });
-    info.config = info.modern_dot();
-    aout << info << endlog;
+    // 1. 默认 Median-of-Three 快速排序（升序）
+    sort::quick(data.begin(), data.end(), std::less<int>{});
 
-    std::mt19937_64 generator;
-    std::uniform_int_distribution<> dist; 
-    std::vector<int> basic_data;
-    std::vector<double> time_costs;
-    std::vector<double> n_values; 
-    size_t data_size = 1;
-    for(size_t i = 0; i < rows; ++i){
-        data_size *= 2;
-        n_values.push_back(static_cast<double>(data_size));
-
-        if(basic_data.capacity() < data_size) basic_data.reserve(data_size);
-        double sum = 0;
-        for(size_t t = 0; t < times; ++t){
-            for(size_t m = 0; m < data_size; ++m){
-                basic_data.emplace_back(dist(generator));
-            }
-            for(size_t tt = 0; tt < sort_times; ++tt){
-                wait_sort = basic_data;
-                Clock clk;
-                func();
-                sum += clk.get_all();
-            }
-            basic_data.clear();
-        }
-        sum /= sort_times * times;
-        time_costs.emplace_back(sum);
-        {
-            auto tag = LOG_COLOR1(Gray);
-            float percent = (float)(i+1) / rows;
-            if(percent >= 0.8f){
-                tag = LOG_COLOR1(Green);
-            }else if(percent > 0.6f){
-                tag = LOG_COLOR1(Cyan);
-            }else if(percent > 0.4f){
-                tag = LOG_COLOR1(Blue);
-            }else{
-                tag = LOG_COLOR1(Gray);
-            }
-            aout << "Progress: " 
-                << tag << i+1 << "/" << rows 
-                << " (" << tag << (int)(percent * 100) << "%" << ") " << LOG_COLOR1(None) 
-                << log_tfmt("{:.2f}") << global.get_all() << "ms"
-                << endlog;
-        }
-    }
-
-    std::priority_queue<ModelResult> results_pq;
-    size_t data_points = n_values.size();
-    std::vector<double> x_logn(data_points), x_n(data_points), x_nlogn(data_points), x_n2(data_points), x_n3(data_points);
-    for(size_t i = 0; i < data_points; ++i) {
-        double n = n_values[i];
-        x_logn[i]  = std::log2(n);
-        x_n[i]     = n;
-        x_nlogn[i] = n * std::log2(n);
-        x_n2[i]    = n * n;
-        x_n3[i]    = n * n * n;
-    }
-    results_pq.push({"O(log N)",   calculate_r2(x_logn, time_costs)});
-    results_pq.push({"O(N)",       calculate_r2(x_n, time_costs)});
-    results_pq.push({"O(N log N)", calculate_r2(x_nlogn, time_costs)});
-    results_pq.push({"O(N^2)",     calculate_r2(x_n2, time_costs)});
-    results_pq.push({"O(N^3)",     calculate_r2(x_n3, time_costs)});
-
-    std::vector<double> log_n_filtered, log_t_filtered;
-    size_t start_idx = rows / 2; 
-    for(size_t i = start_idx; i < data_points; ++i) {
-        if(time_costs[i] > 0.0) { 
-            log_n_filtered.push_back(std::log(n_values[i]));
-            log_t_filtered.push_back(std::log(time_costs[i]));
-        }
-    }
-    double estimated_a = calculate_slope(log_n_filtered, log_t_filtered);
-
-    log_table r2s([results_pq,estimated_a](auto & op) mutable {
-        op[0][0] << LOG_COLOR1(Blue) << "Model"; 
-        op[0][1] << LOG_COLOR1(Blue) << "R^2"; 
-
-        size_t i = 1;
-        while(!results_pq.empty()){
-            const auto& best = results_pq.top();
-            auto tag = LOG_COLOR1(None);
-
-            if(best.r_squared > 0.95)tag = LOG_COLOR1(Green);
-            else if(best.r_squared <= 0.7)tag = LOG_COLOR1(Gray);
-
-            op[i][0] << best.model_name;
-            op[i][1] << tag << best.r_squared;
-            ++i;
-            results_pq.pop();
-        }
-
-        ++i;
-        op[i][0] << "N^a";
-        op[i][1] << estimated_a;
-        ++i;
-        op[i][0] << "EstimateModel";
-        if(estimated_a >= 0.9 && estimated_a <= 1.05){
-            op[i][1] << "O(N)";
-        }else if (estimated_a > 1.05 && estimated_a <= 1.25){
-            op[i][1] << "O(N logN)";
-        }else if (estimated_a > 1.8 && estimated_a <= 2.2){
-            op[i][1] << "O(N^2)";
-        }else{
-            op[i][1] << "O(N^" << estimated_a << ")";
-        }
-    });
-    r2s.config = r2s.modern_dot();
-    r2s.add_restore_tag(LOG_COLOR1(None));
-    aout << r2s << endlog;
-    return 0;
+    // 2. 降序 + 交换过程注入钩子
+    size_t swap_count = 0;
+    sort::insertion(data.begin(), data.end(), std::less<int>{}, true,
+        [&swap_count](std::size_t, std::size_t) {
+            ++swap_count;
+        });
 }
 ```
+
+---
+
+## 3. 模式匹配与搜索算法 (`alib5::algo::search`)
+
+### 3.1 朴素匹配 (`plain_pattern`, `searches/plain.h`)
+
+- 支持任意 `IsGenericIterator`（前向、双向或随机访问迭代器），零堆内存分配。
+- 对 `std::sized_sentinel_for` 迭代器自动执行 $O(1)$ 长度剪枝（模式长度 > 主串长度直接返回 `data_end`）。
+- 签名：`plain_pattern(data_begin, data_end, pattern_begin, pattern_end)`。
+
+### 3.2 KMP 搜索 (`KmpContext` & `kmp`, `searches/kmp.h`)
+
+- 要求 `IsRandomAccessIterator` 与 `IsComparableIterators<T1, T2>`。
+- **`KmpContext<T>`**：在构造时通过 `std::pmr::memory_resource* mem`（默认 `std::pmr::get_default_resource()`）分配并预计算前缀跳转表 `std::pmr::vector<size_t> next`；搜索期间对 `KmpContext` 只读，**可安全在多线程间并发共享**（调用方需保证模式区间 `[pattern_begin, pattern_end)` 生命周期覆盖使用期）。
+- **两个重载**：
+  1. `kmp(data_begin, data_end, context)` — $O(N)$ 搜索，复用已计算 `next` 表（零重复分配）。
+  2. `kmp(data_begin, data_end, pattern_begin, pattern_end)` — 便捷重载，按需构造临时 `KmpContext`。
+
+```cpp
+#include <alib5/aalgorithm.h>
+#include <string_view>
+#include <memory_resource>
+
+using namespace alib5::algo::search;
+
+void search_demo(std::string_view haystack, std::string_view needle) {
+    std::pmr::monotonic_buffer_resource pool;
+    KmpContext ctx(needle.begin(), needle.end(), &pool);
+
+    auto it = kmp(haystack.begin(), haystack.end(), ctx);
+    if (it != haystack.end()) {
+        auto offset = static_cast<size_t>(it - haystack.begin());
+        (void)offset;
+    }
+}
+```
+
+---
+
+## 4. 实测性能基准 (`bench5` Release `-O3 -DNDEBUG`)
+
+### 4.1 排序算法扩展曲线与复杂度拟合 (`bench5_after.txt`, 维度 A-6)
+
+在 `AMD Ryzen 9 8945HX` + `GCC 16.2.1 (-O3 -DNDEBUG)` 下对随机 `int` 序列实测（3 组数据集 × 3 次重复）：
+
+| 算法 | 最大测试规模 $N$ | 最大规模平均耗时 | 最高 $R^2$ 拟合模型 | $R^2$ | 估算模型 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `bubble` | $2^{12}$ (4,096) | 7.9815 ms | $O(N^2)$ | `0.999992` | $O(N^2)$ |
+| `cocktail` | $2^{12}$ (4,096) | 3.2697 ms | $O(N^2)$ | `0.999885` | $O(N^2)$ |
+| `gnome` | $2^{12}$ (4,096) | 24.1459 ms | $O(N^2)$ | `0.999961` | $O(N^2)$ |
+| `insertion` | $2^{12}$ (4,096) | 0.9526 ms | $O(N^2)$ | `0.999416` | $O(N^2)$ |
+| `odd_even` | $2^{12}$ (4,096) | 5.8235 ms | $O(N^2)$ | `0.999751` | $O(N^2)$ |
+| `selection` | $2^{12}$ (4,096) | 3.4503 ms | $O(N^2)$ | `0.999999` | $O(N^2)$ |
+| `comb` | $2^{18}$ (262,144) | 15.7560 ms | $O(N \log N)$ | `0.999977` | $O(N \log N)$ |
+| `shell<Div2>` | $2^{18}$ (262,144) | 60.9417 ms | $O(N \log N)$ | `0.984878` | $O(N \log N)$ |
+| `quick<PartitionLomuto>` | $2^{18}$ (262,144) | **11.4413 ms** | $O(N \log N)$ | `0.999975` | $O(N \log N)$ |
+| `quick<PartitionHoare>` | $2^{18}$ (262,144) | 12.6572 ms | $O(N \log N)$ | `0.999822` | $O(N \log N)$ |
+| `quick<PartitionMedianThree>` | $2^{18}$ (262,144) | 12.8797 ms | $O(N \log N)$ | `0.999941` | $O(N \log N)$ |
+| `std::sort` *(基线参考)* | $2^{18}$ (262,144) | 10.0174 ms | $O(N \log N)$ | `0.999991` | $O(N \log N)$ |
+
+> **历史大规模渐近回归数据摘要**（见 `docs/perf/perf_summary.txt`，GCC 16.1.1 早期测试至 $N = 2^{24}$ / 16,777,216）：
+> `std::sort` (41,589.1 ms) ≈ `quick<Lomuto>` (48,343.7 ms) ≈ `quick<Hoare>` (50,321.7 ms) ≈ `quick<MedianThree>` (52,025.5 ms) > `comb` (34,846.4 ms) > `shell<Knuth>` @ $2^{20}$ (3,935.27 ms) > `shell<Hibbard>` @ $2^{20}$ (6,415.27 ms) > `shell<Div2>` @ $2^{20}$ (19,555.1 ms)。
+
+### 4.2 模式匹配基准 (维度 A-6: Stage 5 → Stage 7)
+
+| 基准项 | 测试轮次 | 优化前 (`bench5_after`) | Stage 7 (`bench5_v3`, `ShortestAvg` / `CV`) |
+| :--- | :--- | :--- | :--- |
+| `KMP Search with Precomputed KmpContext (1MB)` | 4,000 | **1.0649 ms** | `1.3828 ms` (`1.2301 ms` / 6.97%) |
+| `KMP Search On-the-Fly (1MB)` | 4,000 | **1.0686 ms** | `1.5286 ms` (`1.3486 ms` / 9.74%) |
+| `Plain Search (1MB, "abc")` | 4,000 | `1.3535 ms` | **`1.3933 ms`** (`1.2943 ms` / 4.13%，短模式走零调用内联循环) |
+| `KMP Search with KmpContext (Adversarial 100k)` | 10,000 | **134.14 μs** | **`180.77 μs`** (`167.27 μs` / 7.54%) |
+| `Plain Search (Adversarial 100k, p_len=201)` | 10,000 | `8.9903 ms` | **`852.27 μs`** (`763.59 μs` / 6.52%，长连续 `char` 模式提速 **10.55x**) |

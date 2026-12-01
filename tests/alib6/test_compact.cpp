@@ -9,6 +9,7 @@
  */
 #include <gtest/gtest.h>
 #include "pmr_tracker.h"
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -26,13 +27,20 @@ namespace {
     constexpr std::string_view good_json =
         R"({"host":"0.0.0.0","port":9000,"debug":false,"weights":[7,8]})";
 
-    std::string write_temp_config(std::string_view name, std::string_view content) {
-        std::string path = "/tmp/opencode/" + std::string(name);
-        std::ofstream ofs(path);
-        ofs << content;
-        ofs.close();
-        return path;
-    }
+    struct TempFileGuard {
+        std::filesystem::path path;
+        TempFileGuard(std::string_view name, std::string_view content)
+            : path(std::filesystem::temp_directory_path() / name) {
+            std::ofstream ofs(path);
+            ofs << content;
+            ofs.close();
+        }
+        ~TempFileGuard() {
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+        }
+        std::string str() const { return path.string(); }
+    };
 
 } // namespace
 
@@ -106,27 +114,29 @@ TEST(CompactLoadConfigTest, ReturnsValueSilentlyOnSuccess) {
 // ==================== 4. 文件 / Entry 源 ====================
 
 TEST(CompactLoadConfigTest, FileSuccess) {
-    const std::string path = write_temp_config("compact_ok.json", good_json);
+    TempFileGuard tmp("alib6_compact_ok.json", good_json);
 
     CompactConfig cfg;
-    auto result = alib6::load_config_from_file(path, cfg);
+    auto result = alib6::load_config_from_file(tmp.str(), cfg);
     EXPECT_TRUE(result.success) << std::format("{}", result);
     EXPECT_EQ(cfg.port, 9000);
 }
 
 TEST(CompactLoadConfigTest, FileMissingIsNotFatalForOutParam) {
     CompactConfig cfg;
-    auto result = alib6::load_config_from_file("/tmp/opencode/definitely_missing_config.json", cfg);
+    const auto missing = (std::filesystem::temp_directory_path() / "alib6_definitely_missing_config.json").string();
+    auto result = alib6::load_config_from_file(missing, cfg);
 
     EXPECT_FALSE(result.success);
-    EXPECT_NE(std::format("{}", result).find("definitely_missing_config"), std::string::npos);
+    EXPECT_NE(std::format("{}", result).find("alib6_definitely_missing_config"), std::string::npos);
     EXPECT_EQ(cfg.port, 8080);
 }
 
 TEST(CompactLoadConfigTest, FileMissingReturnsDefaultAndReports) {
     alib6::Error err;
+    const auto missing = (std::filesystem::temp_directory_path() / "alib6_definitely_missing_config.json").string();
     CompactConfig cfg = alib6::load_config_from_file<CompactConfig>(
-        "/tmp/opencode/definitely_missing_config.json",
+        missing,
         alib6::get_default_resource(),
         false,
         alib6::ErrorWrapper(err)
@@ -137,8 +147,8 @@ TEST(CompactLoadConfigTest, FileMissingReturnsDefaultAndReports) {
 }
 
 TEST(CompactLoadConfigTest, EntrySource) {
-    const std::string path = write_temp_config("compact_entry.json", good_json);
-    auto entry = alib6::io::load_entry(path, false);
+    TempFileGuard tmp("alib6_compact_entry.json", good_json);
+    auto entry = alib6::io::load_entry(tmp.str(), false);
     ASSERT_FALSE(entry.invalid());
 
     CompactConfig cfg;

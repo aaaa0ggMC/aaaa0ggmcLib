@@ -1,7 +1,7 @@
 /**
  * @file sort.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 排序算法聚合导出 (alib6.algo:sort)
+ * @brief Sorting algorithms partition aggregator / 排序算法聚合导出 (alib6.algo:sort)
  * @version 6.0
  * @date 2026-08-26
  * 

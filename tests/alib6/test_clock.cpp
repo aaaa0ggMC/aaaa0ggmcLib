@@ -57,3 +57,17 @@ TEST(ClockTest, RateLimiterFPS) {
     EXPECT_EQ(count, 3);
     EXPECT_GT(clk.get_all(), 15.0);
 }
+
+TEST(ClockTest, RateLimiterCopyAndMoveRebindsTriggerClock) {
+    alib6::RateLimiter original(200.0);
+    alib6::RateLimiter copied(original);
+    alib6::RateLimiter moved(std::move(copied));
+    alib6::RateLimiter assigned(10.0);
+    assigned = moved;
+
+    EXPECT_EQ(assigned.trig.m_clock, &assigned.clk);
+    EXPECT_EQ(moved.trig.m_clock, &moved.clk);
+    assigned.wait();
+    moved.wait();
+    SUCCEED();
+}

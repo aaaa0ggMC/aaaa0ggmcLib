@@ -1,7 +1,7 @@
 /**
  * @file request.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief alib6 请求处理与批量窃取队列子系统聚合导出模块 (alib6.request)
+ * @brief Aggregate module exporting the alib6.request batch-stealing queue subsystem / alib6 请求处理与批量窃取队列子系统聚合导出模块 (alib6.request)
  * @version 6.0
  * @date 2026-08-26
  * 

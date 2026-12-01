@@ -1,7 +1,7 @@
 /**
  * @file comb.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 梳排序 (alib6.algo:sort.comb)
+ * @brief Comb sort (shrink factor 1.3) / 梳排序 (alib6.algo:sort.comb)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -19,6 +19,9 @@ import :base;
 
 export namespace alib6::algo {
 
+    /**
+     * @brief Sort `[i_begin, i_end)` using comb sort / 使用梳排序对 `[i_begin, i_end)` 排序
+     */
     template<
         IsRandomAccessIterator IterType,
         IsCompareFn<typename std::iterator_traits<IterType>::value_type> CompareFn,
@@ -50,6 +53,9 @@ export namespace alib6::algo {
         }
     }
 
+    /**
+     * @brief Sort `[i_begin, i_end)` using comb sort / 使用梳排序对 `[i_begin, i_end)` 排序
+     */
     template<
         IsRandomAccessIterator IterType,
         IsInjectFn InjectFn = std::nullptr_t

@@ -1,14 +1,22 @@
+/**
+ * @file acommand.cpp
+ * @brief Command dispatcher and option/prefix extraction implementation. / 命令分发器与选项/前缀提取实现。
+ */
 #include <alib5/acommand.h>
 #include <algorithm>
 
 using namespace alib5;
 
 std::string_view Command::CommandInput::validate(const std::unordered_set<std::string_view> & allow) const ALIB5_NOEXCEPT{
-    for(auto v : opts[depth]){
-        if(allow.find(v) == allow.end())return v;
+    if(depth < opts.size()){
+        for(auto v : opts[depth]){
+            if(allow.find(v) == allow.end())return v;
+        }
     }
-    for(auto [k,v] : prefixes[depth]){
-        if(allow.find(k) == allow.end())return k;
+    if(depth < prefixes.size()){
+        for(auto [k,v] : prefixes[depth]){
+            if(allow.find(k) == allow.end())return k;
+        }
     }
     // 根层选项同样要过校验
     for(auto v : root_opts){
@@ -53,11 +61,11 @@ pvalue_t Command::CommandInput::get(std::string_view d,int depth) const ALIB5_NO
 }
 
 std::pmr::vector<Command::CommandOutput> Command::__dispatch(bool rm){
-    std::pmr::vector<std::pmr::unordered_set<std::string_view>> find_opts { ALIB5_DEFAULT_MEMORY_RESOURCE };
-    std::pmr::vector<std::pmr::unordered_map<std::string_view,pvalue_t>> find_prefixes { ALIB5_DEFAULT_MEMORY_RESOURCE };
-    std::pmr::vector<CommandOutput> cs ( ALIB5_DEFAULT_MEMORY_RESOURCE );
+    std::pmr::vector<std::pmr::unordered_set<std::string_view>> find_opts { parser.resource };
+    std::pmr::vector<std::pmr::unordered_map<std::string_view,pvalue_t>> find_prefixes { parser.resource };
+    std::pmr::vector<CommandOutput> cs ( parser.resource );
 
-    opt_terminated = false;
+    bool opt_terminated = false;
 
     // 根层（第一个路由 token 之前）的选项/开关，如 `prog -j -i /x mods list`。
     // Router::match 只在每个路由 token 之后才调用 judge_fn，根节点此前没有这一步，
@@ -80,12 +88,12 @@ std::pmr::vector<Command::CommandOutput> Command::__dispatch(bool rm){
                 if(tok.size() > v.size() && tok[v.size()] != '=')continue;
                 size_t eat = 1;
                 if(tok.size() > v.size()){
-                    root_prefixes.emplace(v,pvalue_t(tok.substr(v.size() + 1)));
+                    root_prefixes.insert_or_assign(v,pvalue_t(tok.substr(v.size() + 1)));
                 }else if(i + 1 < ana.inputs.size()){
-                    root_prefixes.emplace(v,pvalue_t(ana.inputs[i + 1]));
+                    root_prefixes.insert_or_assign(v,pvalue_t(ana.inputs[i + 1]));
                     eat = 2;
                 }else{
-                    root_prefixes.emplace(v,pvalue_t(false));
+                    root_prefixes.insert_or_assign(v,pvalue_t(false));
                 }
                 ana.inputs.erase(
                     ana.inputs.begin() + static_cast<std::ptrdiff_t>(i),
@@ -111,11 +119,12 @@ std::pmr::vector<Command::CommandOutput> Command::__dispatch(bool rm){
     >(
         std::move(ana),
         [&](pcursor_t * p){
-            return judge_fn(p,find_opts.emplace_back(
-                std::move(std::pmr::unordered_set<std::string_view>(ALIB5_DEFAULT_MEMORY_RESOURCE))
-            ),find_prefixes.emplace_back(
-                std::move(std::pmr::unordered_map<std::string_view,pvalue_t>(ALIB5_DEFAULT_MEMORY_RESOURCE))
-            ));
+            return judge_fn(
+                p,
+                find_opts.emplace_back(),
+                find_prefixes.emplace_back(),
+                opt_terminated
+            );
         },
         [&](panalyser_t * ana){
             // remains 里的选项提取：已终止则整体跳过；否则只处理第一个 "--" 之前的部分，
@@ -141,42 +150,38 @@ std::pmr::vector<Command::CommandOutput> Command::__dispatch(bool rm){
             } restore{ana,&tail,had_dashdash};
 
             std::pmr::unordered_set<std::string_view> * last_opts;
-        std::pmr::unordered_map<std::string_view,pvalue_t> * last_pfx;
-        
-        if(find_opts.size())last_opts = &find_opts.back();
-        else last_opts = &find_opts.emplace_back(
-            std::move(std::pmr::unordered_set<std::string_view>(ALIB5_DEFAULT_MEMORY_RESOURCE))
-        );
-
-        if(find_prefixes.size())last_pfx = &find_prefixes.back();
-        else last_pfx = &find_prefixes.emplace_back(
-            std::move(std::pmr::unordered_map<std::string_view,pvalue_t>(ALIB5_DEFAULT_MEMORY_RESOURCE))
-        );
-        
-        for(auto & v : registered_prefixes){
-            auto vec = ana->extract_options(v,"=");
-            if(vec.size()){
-                // 取最后一个
-                last_pfx->emplace(
-                    v,
-                    vec.back()
-                );
-            }
+            std::pmr::unordered_map<std::string_view,pvalue_t> * last_pfx;
             
-        }
+            if(find_opts.size())last_opts = &find_opts.back();
+            else last_opts = &find_opts.emplace_back();
 
-        for(auto &v : registered_options){
-            // 可能是option
-            auto has = ana->extract_flag(v);
-            if(has){
-                // 取最后一个
-                last_opts->emplace(
-                    v
-                );
+            if(find_prefixes.size())last_pfx = &find_prefixes.back();
+            else last_pfx = &find_prefixes.emplace_back();
+            
+            for(auto & v : registered_prefixes){
+                auto vec = ana->extract_options(v,"=");
+                if(vec.size()){
+                    // 取最后一个
+                    last_pfx->insert_or_assign(
+                        v,
+                        vec.back()
+                    );
+                }
+                
             }
-        }
-    },
-    rm);
+
+            for(auto &v : registered_options){
+                // 可能是option
+                auto has = ana->extract_flag(v);
+                if(has){
+                    // 取最后一个
+                    last_opts->emplace(
+                        v
+                    );
+                }
+            }
+        },
+        rm);
 
     if(result.dispatches.size() == 0){
         result.dispatches.push_back(0);
@@ -216,7 +221,7 @@ std::pmr::vector<Command::CommandOutput> Command::__dispatch(bool rm){
     return cs;
 }
 
-panalyser_t Command::judge_fn(pcursor_t * cursor,std::pmr::unordered_set<std::string_view> & o,std::pmr::unordered_map<std::string_view,pvalue_t> & p){
+panalyser_t Command::judge_fn(pcursor_t * cursor,std::pmr::unordered_set<std::string_view> & o,std::pmr::unordered_map<std::string_view,pvalue_t> & p,bool& opt_terminated){
     pvalue_t nval = "";
     while(*cursor && (nval = cursor->peek())){
         /// 标记一下bool就行
@@ -238,7 +243,7 @@ panalyser_t Command::judge_fn(pcursor_t * cursor,std::pmr::unordered_set<std::st
                     continue;
                 }
                 cursor->next();
-                p.emplace(
+                p.insert_or_assign(
                     v,
                     cursor->next_value_bundle("=").second
                 );

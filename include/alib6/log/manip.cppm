@@ -1,7 +1,7 @@
 /**
  * @file manip.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 日志流式操作符与修饰器 (endlog, fls, log_source, log_bin, log_omit, log_rate, log_stacktrace 等)
+ * @brief Streamed log manipulators (endlog, fls, log_source, log_bin, log_omit, log_rate, log_stacktrace) / 日志流式操作符与修饰器 (alib6.log:manip)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -142,7 +142,7 @@ export namespace alib6::log {
             enum Type { Rate, Once };
             Type type{Rate};
             std::atomic<bool> printed{false};
-            std::atomic<double> last_time{0.0};
+            std::atomic<double> last_time{-1e12};
             double times_per_second{-1.0};
             std::chrono::steady_clock::time_point start_tp{std::chrono::steady_clock::now()};
 

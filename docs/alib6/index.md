@@ -1,58 +1,65 @@
-# aaaa0ggmc's library gen6 (alib6) 开发者指南与架构文档
+# `alib6` 开发者指南与架构总览（已暂时弃用 / Temporarily Deprecated Archive）
+
+> **⚠️ 弃用与冻结声明 / Deprecation Notice**：目前 **100% 的实际项目均使用 [`alib5`](../index.md)**。`alib6`（`export module alib6;`）因 C++20/26 模块中间文件（BMI）易损坏、编译速度较慢以及模块依赖管理问题**目前已暂时弃用并冻结**，不再作为主动维护与性能优化目标。下文仅保留历史设计文档供技术参考，请在新项目与生产优化中全面使用 [`alib5`](../index.md)。
+>
+> **相关文档**：[alib5 主生产库文档](../index.md) · [性能基准报告 (`alib5` 主视角)](../benchmarks.md) · [代码审计变更日志](../CHANGELOG_AUDIT.md)
+
+---
 
 ## 目录
-- [aaaa0ggmc's library gen6 (alib6) 开发者指南与架构文档](#aaaa0ggmcs-library-gen6-alib6-开发者指南与架构文档)
-  - [目录](#目录)
-  - [前言：从 alib5 到 alib6 的全面蜕变](#前言从-alib5-到-alib6-的全面蜕变)
-  - [测试平台](#测试平台)
-  - [10 秒快速上手体验](#10-秒快速上手体验)
-  - [子系统速查与架构导航](#子系统速查与架构导航)
-  - [全链路 PMR 内存模型](#全链路-pmr-内存模型)
-  - [基准测试与性能表现 (APerf)](#基准测试与性能表现-aperf)
-  - [全量 Google Test 单元测试套件](#全量-google-test-单元测试套件)
+- [核心架构演进](#核心架构演进)
+- [模块与分区全景图](#模块与分区全景图)
+- [10 秒快速上手体验](#10-秒快速上手体验)
+- [全链路 PMR 内存模型与零全局堆逃逸](#全链路-pmr-内存模型与零全局堆逃逸)
+- [验证环境与测试基线](#验证环境与测试基线)
+- [子系统性能速览](#子系统性能速览)
 
 ---
 
-## 前言：从 alib5 到 alib6 的全面蜕变
+## 核心架构演进
 
-`alib6` 是 `alib5` 的全新迭代与全体系现代化重构版本。在保留原有高表达力、爽快 API（如类似 Python dict 的 AData、流式彩色日志、零开销错误注入）的基础上，进行了彻底的架构进化：
-
-1. **全面拥抱 C++20/C++23 模块（Modules）**：
-   - 彻底淘汰庞大且污染头文件宏定义的传统 `.h` 组织。
-   - 采用 `export module alib6;` 以及细粒度子分区（Partitions），实现极速增量编译，避免下游文件的级联重编译。
-2. **全链路 PMR 多态内存资源注入（零全局堆逃逸）**：
-   - 所有动态分配容器、字符串、格式化缓冲区全面支持 `std::pmr::memory_resource*` 显式注入。
-   - 彻底消除了 `alib5` 历史遗留中 `thread_local` 静态缓冲返回 `string_view` 带来的数据覆盖与悬垂 UB 隐患。
-3. **C++26 静态反射（P2996 `<meta>`）赋能**：
-   - 引入静态反射元编程，实现结构体字段的零开销双向序列化、`[[fill_by]]` 异类字段自动匹配填充与 Schema 自动推导。
-4. **更加纯粹通用的 Concepts 设计**：
-   - 废除模糊冗余的 Concepts 概念，全面规范化为标准概念体系。
-5. **完备严格的 PMR 泄漏追踪单测体系**：
-   - 包含 23 个测试套件、105 个 Google Test 单元测试，内置 `CountingMemoryResource` 内存泄漏检测器，确保 100% 内存归还。
+1. **全量 C++26 Named Modules 与分区架构**：
+   - 顶层聚合模块 `export module alib6;`（[`include/alib6/main.cppm`](../../include/alib6/main.cppm)）统一导出 12 个命名子模块。
+   - 重型实现（OS 系统调用、文件系统遍历、RapidJSON/toml++ 解析器、后台日志消费者等）隔离于 `modules/alib6/**.cpp`，修改实现不会触发下游 `import alib6` 的级联重编译。
+2. **全链路 PMR 注入（消除 `thread_local` 悬垂风险）**：
+   - 所有涉及动态分配的类型与函数均提供 `memory_resource* mem = get_default_resource()` 参数。
+   - 彻底废除 `alib5` 历史中部分工具函数借助 `thread_local` 静态缓冲返回 `std::string_view` 的做法，`alib6` 统一返回拥有自身 PMR 分配器的 `std::pmr::string`。
+3. **C++26 P2996 静态反射（`<meta>`）**：
+   - `alib6.data:reflect` 基于 `<meta>`、`^^T` 反射运算符与 `template for` 实现零样板代码的 `to_adata`、`from_adata`、`fill_matching` 异类字段对齐以及 `generate_schema`。
+4. **更纯正的 Concepts 与显式导航**：
+   - 统一在 `alib6.core:concepts` 维护 `Cast<From, To>` 与 `CanExtendString`；`RefWrapper`/`MultiRefWrapper` 采用 100% 透明操作符穿透，将索引/层级移动显式收敛至 `next_element()`、`parent()`、`child()` 等方法。
+5. **`ErrorWrapper` 零开销错误传递与自动源码位置捕获**：
+   - 在潜在失败 API 末尾注入 `ErrorWrapper err = {}`，利用 `PanicFormat` 与 `CodeWithLocation` 自动捕获 `std::source_location`，不传 `Error` 时由 `ALIB6_FLAG_ERROR_*` 编译期裁剪分支。
 
 ---
 
-## 测试平台
+## 模块与分区全景图
 
-<pre>
-OS: Arch Linux x86_64
-Kernel: Linux 6.18.7-arch1-1
-Shell: bash 5.3.9
-CPU: AMD Ryzen 9 8945HX (32) @ 5.46 GHz
-Memory: 31.37 GiB
-Compiler: GCC 16.1.1 (C++23 / C++26 Reflection Ready)
-Build System: XMake v2.9+
-</pre>
+顶层入口 [`include/alib6/main.cppm`](../../include/alib6/main.cppm) 聚合导出如下模块与分区：
+
+| 聚合模块 | 子分区（Partitions） | 文档导航 | 核心职责 |
+| :--- | :--- | :--- | :--- |
+| **`alib6.core`** | `:concepts`, `:types`, `:memory`, `:bstd`, `:debug`, `:error`, `:defer`, `:str`, `:time`, `:sys`, `:io`, `:ref`, `:parser`, `:router`, `:cmd`, `:storage` | **[核心基础库 (Core)](./core.md)** | 定长类型、`memory_resource`、透明哈希、`PanicFormat`、`ErrorWrapper`、`DeferManager`、`StringPool`、VFS `FileEntry`、`RefWrapper`/`MultiRefWrapper`、`Parser`、`Router`、`Command`、`MonoBitSet`、`FreelistLinearStorage` |
+| **`alib6.data`** | `:concepts`, `:kernel`, `:json`, `:toml`, `:flat`, `:validator`, `:reflect`, `:translator` | **[多态数据与反射 (Data)](./data.md)** | `AData`/`Value` 动态树、JSON/TOML/Flat 编解码、Validator DSL、C++26 `<meta>` 静态反射、`Translator`/`FlattenTranslator` |
+| **`alib6.ecs`** | `:entity`, `:concepts`, `:pool`, `:view`, `:manager` | **[实体组件系统 (ECS)](./ecs.md)** | 代际 `Entity`、PMR 隔离 `ComponentPool<T>`、`EntityManager`、编译期依赖栈 `ComponentStack`、最小池驱动 `View<Components...>` |
+| **`alib6.log`** | `:config`, `:msg`, `:mod`, `:manip`, `:targets`, `:filters`, `:fastfmt`, `:stream`, `:kernel` | **[日志系统 (Logger)](./log.md)** | 异步/同步双池 `Logger`、vDSO 粗粒度时钟、流式 `StreamedContext`、`Console`/`File`/`RotateFile`、非侵入 `write_to_log` |
+| **`alib6.log.prefab`** | — | **[日志系统 (Logger)](./log.md#6-开箱即用的-aout-与-alogger-prefab)** | 全局同步调试单例 `alogger` 与流式代理 `aout` |
+| **`alib6.log.fastfmt`** | （独立重导出 `alib6.log`） | **[日志系统 (Logger)](./log.md#7-非侵入式高性能格式化-fastfmt-与-glm_ext)** | 标准库类型零开销 `write_to_log` 重载（GLM 需显式 `#include <alib6/log/glm_ext.h>`） |
+| **`alib6.table`** | — | **[现代化表格排版 (Table)](./table.md)** | Unicode/ASCII 边框、CJK/Emoji 终端视觉宽度计算、多行对齐与嵌套表格 |
+| **`alib6.perf`** | — | **[性能基准框架 (Perf)](./perf.md)** | `Benchmark`、`bench()`、`do_not_optimize`、`clobber_memory`、均值/标准差/CV 统计 |
+| **`alib6.algo`** | `:base`, `:sort`, `:search` | **[经典算法库 (Algo)](./algo.md)** | 9 种排序算法（含 `quick_sort<Lomuto/Hoare/MedianThree>`）与 `kmp_search`/`plain_search` |
+| **`alib6.co`** | `:concepts`, `:task`, `:sync`, `:algo` | **[协程与时钟 (Co & Clock)](./co_clock.md)** | 基于 `std::generator` 的 `Task<T>`、`Signal`/`WaitGroup`/`RepetitiveWork`/`Race` |
+| **`alib6.clock`** | `:core`, `:limiter`, `:nap` | **[协程与时钟 (Co & Clock)](./co_clock.md)** | `Clock`、`Trigger`、`RateLimiter`、`Timer`、`nap`/`nap0` |
+| **`alib6.request`** | `:manager` | **[批量窃取队列 (Request)](./request.md)** | `RequestManager<Ctx, Reqs...>` 双缓冲批量窃取与 `process_batch` / `handle_request` |
+| **`alib6.compact`** | `:load_config` | **[便民配置装载 (Compact)](./compact.md)** | `load_config_from_memory` / `load_config_from_file` 一站式生成 Schema、校验与反序列化 |
 
 ---
 
 ## 10 秒快速上手体验
 
-在 `alib6` 中，只需一条 `import alib6;`，即可畅享从日志、配置、反射、协程到排版表格的全套现代化基础设施：
-
 ```cpp
+import std;
 import alib6;
-#include <print>
 
 using namespace alib6;
 
@@ -63,27 +70,31 @@ struct ServerConfig {
 };
 
 int main() {
-    // 1. 现代化多目标彩色日志
+    // 1. 初始化多目标日志（默认 1 个后台消费者线程）
     Logger logger;
-    LogFactory lg(logger, "ServerApp");
     logger.append_mod<lot::Console>("console");
+    LogFactory lg(logger, "ServerApp");
 
-    // 2. 优雅的 Defer 清理机制 (RAII Guard)
-    $defer { lg << LOG_COLOR1(Green) << "✨ alib6 server closed cleanly." << endlog; };
+    // 2. LIFO 延迟清理守卫（PMR 支持）
+    DeferManager defer;
+    defer.defer([&] {
+        lg(LogLevel::Info) << lot::color(lot::Color::Green)
+                           << "alib6 server closed cleanly." << endlog;
+    });
 
-    // 3. 极速 AData 数据操作与 C++26 静态反射自动映射
+    // 3. AData JSON 解析 + C++26 静态反射自动反序列化
     AData doc;
     doc.load_from_memory(R"({"host": "0.0.0.0", "port": 9000, "debug": false})");
-    ServerConfig cfg = reflect::from_adata<ServerConfig>(doc);
+    ServerConfig cfg = from_adata<ServerConfig>(doc);
 
-    lg(Severity::Info) << "Server starting on " 
-                       << LOG_COLOR1(Cyan) << cfg.host << ":" << cfg.port << endlog;
+    lg(LogLevel::Info) << "Server starting on "
+                       << lot::color(lot::Color::Cyan) << cfg.host << ":" << cfg.port << endlog;
 
-    // 4. 现代化美观表格输出
-    Table tbl(TableConfig::unicode_rounded());
+    // 4. 现代化 Unicode 表格渲染
+    table::Table tbl(table::TableConfig::unicode_rounded());
     tbl[0][0] = "配置项"; tbl[0][1] = "生效值";
     tbl[1][0] = "Host";   tbl[1][1] = cfg.host;
-    tbl[2][0] = "Port";   tbl[2][1] = std::to_string(cfg.port);
+    tbl[2][0] = "Port";   tbl[2][1] = ext::to_string(cfg.port);
     tbl[3][0] = "Debug";  tbl[3][1] = cfg.debug ? "true" : "false";
 
     std::println("{}", tbl);
@@ -93,144 +104,75 @@ int main() {
 
 ---
 
-## 子系统速查与架构导航
+## 全链路 PMR 内存模型与零全局堆逃逸
 
-`alib6` 体系按功能划分为以下独立且协同的子系统：
-
-| 子系统文档 | 对应模块 | 核心能力与关键功能 |
-| :--- | :--- | :--- |
-| **[核心工具库 (Core)](./core.md)** | `alib6.core` | PMR 内存基础设施、`ErrorWrapper` 零开销错误处理、`ref/refs` 安全穿透引用、管道解析器 `Parser`、动态路由器 `Router`、CLI 命令树 `Command`、`MonoBitSet`/`FreeList` 存储池 |
-| **[多态数据与反射 (Data)](./data.md)** | `alib6.data` | `AData` 多态字典树、JSON/TOML 双向序列化、Validator DSL 校验器、C++26 静态反射（`reflect`）、`[[fill_by]]` 异类注入、多语言国际化 `Translator` |
-| **[日志系统 (Logger)](./log.md)** | `alib6.log` | PMR 多目标异步日志队列、彩色紧凑标签渲染、丰富的流式 Manipulators、日志管道与开箱即用的 `aout` Prefab |
-| **[实体组件系统 (ECS)](./ecs.md)** | `alib6.ecs` | 现代稀疏集（Sparse Set）架构、零锁高效 View 多组件联合查询、组件依赖绑定与生命周期自动回收 |
-| **[现代化表格排版 (Table)](./table.md)** | `alib6.table` | Unicode/ASCII 全风格边框、自动计算 CJK 与 Emoji 终端显示宽度、多行单元格自动对齐与无缝多层表格嵌套 |
-| **[性能测试与精度校验 (Perf)](./perf.md)** | `alib6.perf` | 纳秒级统计基准测试 `Benchmark`、正态分布与离散系数（CV）分析、外部时钟精度偏差校验（Discrepancy Check） |
-| **[协程与时钟调度 (Co & Clock)](./co_clock.md)** | `alib6.co`, `alib6.clock` | 基于 `std::generator` 的 `Task<T>` 协程任务、`Signal`/`WaitGroup`/`Race` 原子同步原语、`Clock`/`Trigger`/`RateLimiter` 自适应 FPS 限制器 |
-| **[经典算法库 (Algo)](./algo.md)** | `alib6.algo` | 细粒度模块化 9 种排序算法（快排含 Lomuto/Hoare/MedianThree）+ 2 种搜索算法（朴素 / KMP）、`InjectPosIterator` 交换过程追踪钩子 |
-| **[批量窃取请求队列 (Request)](./request.md)** | `alib6.request` | 多生产者/多消费者双队列批量窃取（Batch Stealing）、PMR 队列优化与 `std::visit` 零虚表请求分发 |
-| **[便民设施 (Compact)](./compact.md)** | `alib6.compact` | 配置装载流水线 `load_config_from_*`（Schema 生成/编译/校验/反序列化一条龙），失败可退回默认值或上报 `ErrorWrapper` |
-
----
-
-## 全链路 PMR 内存模型
-
-在 `alib6` 中，所有涉及堆内存分配的函数与容器均默认接受可注入的 `pmr::memory_resource*` 参数：
+`alib6` 将 `std::pmr::memory_resource*` 贯穿至容器、字符串、数据结构树、ECS 存储池、日志双池与解析器中。借助 [`tests/alib6/pmr_tracker.h`](../../tests/alib6/pmr_tracker.h) 提供的 `CountingMemoryResource` 与全局 `operator new` 拦截守卫 `HeapAllocationGuard`：
 
 ```cpp
-alib6::test::CountingMemoryResource tracker;
+#include "pmr_tracker.h"
+import std;
+import alib6;
 
-// 将内存资源注入 AData 与字符串解析
-AData doc(&tracker);
-doc.load_from_memory(R"({"status": "running", "workers": [1, 2, 3]})", &tracker);
+int main() {
+    alib6::test::CountingMemoryResource tracker;
+    std::size_t global_allocs = 0;
 
-// 提取数据同样走传入的追踪内存池
-pmr::string status = doc["status"].value().get_str(&tracker);
+    {
+        alib6::test::HeapAllocationGuard guard;
 
-// 验证内存走入 tracker
-assert(tracker.allocated_bytes() > 0);
+        alib6::AData doc(&tracker);
+        doc["service"] = "AuthCluster";
+        doc["workers"][0] = "Worker-0";
+
+        auto json_str = doc.dump_to_string(alib6::data::JSON{}, &tracker);
+
+        alib6::AData parsed(&tracker);
+        parsed.load_from_memory(json_str, alib6::data::JSON{});
+
+        global_allocs = guard.new_allocations();
+    }
+
+    // global_allocs == 0，tracker.has_leak() == false，tracker.live_bytes() == 0
+}
 ```
 
-当作用域结束，`doc` 析构后，`tracker.has_leak()` 必定为 `false`，彻底消灭潜在的内存外泄问题。
+在 `gtest6` 的 `ADataTest.ZeroGlobalHeapAllocations` 用例中，上述全过程（含 RapidJSON 超过 16KB 栈缓冲后的 `PmrRapidJsonDeleterAllocator`、`merge`、`diff` 与序列化）**全局堆分配逃逸次数严格为 `0`**，且析构后 100% 归还所有字节。
 
 ---
 
-## 基准测试与性能表现 (APerf 实测)
+## 验证环境与测试基线
 
-在 AMD Ryzen 9 8945HX 平台与 GCC 16 Release 模式下实测核心子系统性能表现：
+- **测试平台**：Arch Linux x86_64，AMD Ryzen 9 8945HX with Radeon Graphics，~31.37 GiB RAM
+- **编译器**：`g++ (GCC) 16.2.1 20260810`（`-std=c++26 -freflection`，XMake Release `-O3 -DNDEBUG`）
+- **构建与验证指令**：
 
-### 1. `ext::to_string` vs `std::to_string` (1,000,000 次)
-```txt
------------------------
-alib6::ext::to_string (pmr::string)
-TimeCost         : 102.25 ms
-RunTimes         : 1000000
-Average          : 102.25 ns
-ShortestAvg      : 93.75 ns
-CV               : 7.64%
---------------------------------
------------------------
-std::to_string
-TimeCost         : 55.48 ms
-RunTimes         : 1000000
-Average          : 55.48 ns
-ShortestAvg      : 52.21 ns
-CV               : 2.37%
---------------------------------
-```
-
-### 2. `AData` 多层路径访问性能 (1,000,000 次)
-```txt
------------------------
-AData Single-Level Access
-TimeCost         : 14.43 ms
-RunTimes         : 1000000
-Average          : 14.43 ns
-ShortestAvg      : 13.76 ns
-CV               : 3.73%
---------------------------------
------------------------
-AData 3-Level Nested Access
-TimeCost         : 34.43 ms
-RunTimes         : 1000000
-Average          : 34.43 ns
-ShortestAvg      : 32.75 ns
-CV               : 2.35%
---------------------------------
-```
-
-### 3. `AData` JSON 解析与序列化 (250,000 次)
-```txt
------------------------
-AData JSON Parse
-Average          : 820.73 ns
-CV               : 0.56%
---------------------------------
------------------------
-AData JSON Dump
-Average          : 538.12 ns
-CV               : 1.68%
---------------------------------
-```
-
-### 4. ECS 10,000 实体 2 组件 View 联合遍历 (50,000 轮)
-```txt
------------------------
-ECS 10k Entities 2-Component View Iteration
-TimeCost         : 5.57 s
-RunTimes         : 50000
-Average          : 111.50 us (单实体仅需 11.15 ns)
-ShortestAvg      : 100.40 us
-CV               : 6.04%
---------------------------------
-```
-
-### 5. `Logger` 日志系统同步与异步高并发吞吐 (同机超越 alib5)
-```txt
----------------------------------------------------------
-1. 同步直写模式 (consumer_count = 0)
-   单条平均: 133.44 ns / 行 (吞吐: ~750 万条/秒，超越 alib5 152.9 ns)
----------------------------------------------------------
-2. 异步队列生产模式 (consumer_count = 1)
-   单条平均: 334.14 ns / 行 (吞吐: ~299 万条/秒，超越 alib5 425.1 ns)
----------------------------------------------------------
-3. 异步 4 线程并发生产 -> 2 消费者处理 (400,000 条)
-   总耗时: 244.49 ms
-   吞吐量: 1,636,061 logs/sec (单条仅需 611.22 ns，超越 alib5 149 万/s)
----------------------------------------------------------
-```
-
----
-
-## 全量 Google Test 单元测试套件
-
-`alib6` 拥有覆盖全模块的自动化 Google Test 套件（`gtest6`）：
 ```bash
-# 编译并运行全量单测
+# 构建核心库与集成联调测试
+xmake b aaaa0ggmcLib6 test6 && xmake r test6
+
+# 构建并运行全量 Google Test 单元测试套件
 xmake b gtest6 && xmake r gtest6
 ```
 
-**运行结果**：
-```txt
-[==========] 105 tests from 23 test suites ran. (803 ms total)
-[  PASSED  ] 105 tests.
-```
+- **实测结果**：
+  - `test6`：退出码 `0`
+  - `gtest6`：**149/149 PASSED**（24 test suites，0 failed，0 skipped，`ADataTest.ZeroGlobalHeapAllocations` 全局堆分配 = `0`）
+
+---
+
+## 子系统性能速览
+
+以下数据摘自 [`bench6_after.txt`](../benchmarks.md) 在 `g++ 16.2.1` Release 模式下的实测快照（完整 8 维度对比与 `alib5` 同机数据见 [基准测试报告](../benchmarks.md)）：
+
+| 基准项 | `alib6` 实测均值 | 说明 |
+| :--- | :--- | :--- |
+| `ext::to_string(double, pool)` | **`42.55 ns`** | 优于同机 `std::to_string(double)`（`48.41 ns`） |
+| `RefWrapper<vector<int>> increment` | **`0.41 ns`** | 透明穿透封装接近原生 `int&`（`0.22 ns`） |
+| `AData jump_ptr("/metrics/limits/cpu")` | **`59.73 ns`** | 零分配原位 RFC 6901 指针跳转 |
+| `AData JSON Parse / Dump (pool)` | **`1.09 us` / `657.44 ns`** | RapidJSON PMR SAX 解析与非递归迭代序列化 |
+| `FlattenTranslator(JsonP)::get_key_value` | **`3.50 ns`** | O(1) 扁平快照哈希查找 |
+| `ECS 50k Pos + 1k Vel View::for_each` | **`6.09 us`** | 自动按最小池（1k Vel）驱动联合遍历 |
+| `ECS 50k Pos + 1k Vel View range-for` | **`15.98 us`** | 结构化绑定迭代器（相比优化前提升 **14.81x**） |
+| `Logger Sync Direct (2 args)` | **`137.70 ns`** | vDSO 粗粒度时钟 + `std::to_chars` + 缓冲池（相比优化前提升 **11.52x**） |
+| `Logger Async 4P->2C (With MinLevelFilter)` | **`681,682.61 logs/sec`** | 4 生产者竞争入队 + 2 消费者并发处理 |
+| `Table 50x6 CJK Multiline Render (pool)` | **`26.70 us`** | 中英多行对齐 + 复用 PMR 渲染缓冲 |

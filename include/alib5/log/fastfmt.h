@@ -50,10 +50,17 @@ namespace alib5 {
     // 1. 指针与空指针 (Pointers & Nullptr)
     // ==========================================
 
+    /// @brief Append `"nullptr"` to @p target. / 向目标缓冲写入 `"nullptr"`。
     inline void write_to_log(std::pmr::string& target, std::nullptr_t) {
         target.append("nullptr");
     }
 
+    /**
+     * @brief Format a non-char pointer as `"0x<hex>"` (or `"nullptr"` if null). / 将非字符指针格式化为 `"0x<hex>"`（空指针输出 `"nullptr"`）。
+     * @tparam T Pointee type (excluding `char` and `char8_t`, which are treated as C-strings). / 指针目标类型（排除字符指针）。
+     * @param target Destination PMR string buffer. / 目标 PMR 字符串缓冲。
+     * @param ptr Pointer value to format. / 待格式化的指针值。
+     */
     template<class T>
         requires (!std::same_as<std::decay_t<T>, char> && !std::same_as<std::decay_t<T>, char8_t>)
     inline void write_to_log(std::pmr::string& target, const T* ptr) {
@@ -72,6 +79,7 @@ namespace alib5 {
     // 2. 线程 ID (std::thread::id)
     // ==========================================
 
+    /// @brief Format `std::thread::id` as `"TID:<hex-hash>"`. / 将 `std::thread::id` 格式化为 `"TID:<hex-hash>"`。
     inline void write_to_log(std::pmr::string& target, std::thread::id tid) {
         target.append("TID:");
         char buf[32];
@@ -84,6 +92,7 @@ namespace alib5 {
     // 3. 源码调用点 (std::source_location)
     // ==========================================
 
+    /// @brief Format `std::source_location` as `"<file>:<line> in <function>"`. / 将源码位置格式化为 `"<file>:<line> in <function>"`。
     inline void write_to_log(std::pmr::string& target, const std::source_location& loc) {
         target.append(loc.file_name());
         target.push_back(':');
@@ -98,6 +107,13 @@ namespace alib5 {
     // 4. 时间与时长 (std::chrono::duration & time_point)
     // ==========================================
 
+    /**
+     * @brief Format `std::chrono::duration` with compact SI unit suffix (`ns`/`us`/`ms`/`s`/`min`/`h`). / 格式化 `std::chrono::duration` 并附带紧凑单位后缀。
+     * @tparam Rep Arithmetic tick representation type. / 计时数值表示类型。
+     * @tparam Period Ratio period type. / 周期比例类型。
+     * @param target Destination PMR string buffer. / 目标 PMR 字符串缓冲。
+     * @param d Duration value. / 时长值。
+     */
     template<class Rep, class Period>
     inline void write_to_log(std::pmr::string& target, const std::chrono::duration<Rep, Period>& d) {
         char buf[32];
@@ -125,6 +141,7 @@ namespace alib5 {
     // 5. 文件路径 (std::filesystem::path)
     // ==========================================
 
+    /// @brief Append `std::filesystem::path::string()` to @p target. / 向目标缓冲追加文件路径字符串。
     inline void write_to_log(std::pmr::string& target, const std::filesystem::path& p) {
         target.append(p.string());
     }
@@ -133,6 +150,7 @@ namespace alib5 {
     // 6. 错误码 (std::error_code & error_condition)
     // ==========================================
 
+    /// @brief Format `std::error_code` as `"<category>:<value> (<message>)"`. / 将 `std::error_code` 格式化为 `"<category>:<value> (<message>)"`。
     inline void write_to_log(std::pmr::string& target, const std::error_code& ec) {
         target.append(ec.category().name());
         target.push_back(':');
@@ -144,6 +162,7 @@ namespace alib5 {
         target.push_back(')');
     }
 
+    /// @brief Format `std::error_condition` as `"<category>:<value> (<message>)"`. / 将 `std::error_condition` 格式化为 `"<category>:<value> (<message>)"`。
     inline void write_to_log(std::pmr::string& target, const std::error_condition& ec) {
         target.append(ec.category().name());
         target.push_back(':');
@@ -159,6 +178,7 @@ namespace alib5 {
     // 7. 字节类型 (std::byte)
     // ==========================================
 
+    /// @brief Format `std::byte` as zero-padded two-digit hex (`"0xNN"`). / 将 `std::byte` 格式化为两位十六进制字节串 `"0xNN"`。
     inline void write_to_log(std::pmr::string& target, std::byte b) {
         target.append("0x");
         char buf[8];
@@ -173,75 +193,59 @@ namespace alib5 {
     // 8. 结构化容器 (pair, tuple, optional, variant)
     // ==========================================
 
-    template<class T1, class T2>
-    inline void write_to_log(std::pmr::string& target, const std::pair<T1, T2>& p) {
-        target.push_back('(');
-        if constexpr (requires(std::pmr::string& s, const T1& v) { write_to_log(s, v); }) {
-            write_to_log(target, p.first);
-        } else if constexpr (std::convertible_to<T1, std::string_view>) {
-            target.append(std::string_view(p.first));
-        } else if constexpr (std::integral<std::decay_t<T1>>) {
-            char buf[32];
-            auto res = std::to_chars(buf, buf + sizeof(buf), p.first);
-            target.append(buf, static_cast<std::size_t>(res.ptr - buf));
-        } else {
-            std::format_to(std::back_inserter(target), "{}", p.first);
-        }
-
-        target.append(", ");
-
-        if constexpr (requires(std::pmr::string& s, const T2& v) { write_to_log(s, v); }) {
-            write_to_log(target, p.second);
-        } else if constexpr (std::convertible_to<T2, std::string_view>) {
-            target.append(std::string_view(p.second));
-        } else if constexpr (std::integral<std::decay_t<T2>>) {
-            char buf[32];
-            auto res = std::to_chars(buf, buf + sizeof(buf), p.second);
-            target.append(buf, static_cast<std::size_t>(res.ptr - buf));
-        } else {
-            std::format_to(std::back_inserter(target), "{}", p.second);
-        }
-        target.push_back(')');
-    }
-
-    template<class T>
-    inline void write_to_log(std::pmr::string& target, const std::optional<T>& opt) {
-        if (opt.has_value()) {
-            if constexpr (requires(std::pmr::string& s, const T& v) { write_to_log(s, v); }) {
-                write_to_log(target, *opt);
-            } else if constexpr (std::convertible_to<T, std::string_view>) {
-                target.append(std::string_view(*opt));
-            } else if constexpr (std::integral<std::decay_t<T>>) {
-                char buf[32];
-                auto res = std::to_chars(buf, buf + sizeof(buf), *opt);
-                target.append(buf, static_cast<std::size_t>(res.ptr - buf));
-            } else {
-                std::format_to(std::back_inserter(target), "{}", *opt);
-            }
-        } else {
-            target.append("nullopt");
-        }
-    }
-
+    /// @brief Append `"monostate"` to @p target. / 向目标缓冲写入 `"monostate"`。
     inline void write_to_log(std::pmr::string& target, std::monostate) {
         target.append("monostate");
     }
 
-    template<class... Ts>
-    inline void write_to_log(std::pmr::string& target, const std::variant<Ts...>& var) {
-        std::visit([&target](const auto& val) {
-            using VT = std::decay_t<decltype(val)>;
-            if constexpr (requires(std::pmr::string& s, const VT& v) { write_to_log(s, v); }) {
+    namespace detail {
+        /// @brief Recursively format a nested value using fastfmt overloads, scalar fast-paths, or `std::format_to`. / 递归格式化嵌套成员值。
+        template<class V>
+        inline void write_fastfmt_value(std::pmr::string& target, const V& val) {
+            using DV = std::decay_t<V>;
+            if constexpr (std::same_as<DV, std::monostate>) {
+                target.append("monostate");
+            } else if constexpr (requires(std::pmr::string& s, const DV& v) { write_to_log(s, v); }) {
                 write_to_log(target, val);
-            } else if constexpr (std::convertible_to<VT, std::string_view>) {
+            } else if constexpr (std::same_as<DV, bool>) {
+                target.append(val ? "true" : "false");
+            } else if constexpr (std::convertible_to<DV, std::string_view>) {
                 target.append(std::string_view(val));
-            } else if constexpr (std::integral<VT>) {
+            } else if constexpr (std::integral<DV>) {
                 char buf[32];
                 auto res = std::to_chars(buf, buf + sizeof(buf), val);
                 target.append(buf, static_cast<std::size_t>(res.ptr - buf));
             } else {
                 std::format_to(std::back_inserter(target), "{}", val);
             }
+        }
+    }
+
+    /// @brief Format `std::pair` as `"(first, second)"`. / 将 `std::pair` 格式化为 `"(first, second)"`。
+    template<class T1, class T2>
+    inline void write_to_log(std::pmr::string& target, const std::pair<T1, T2>& p) {
+        target.push_back('(');
+        detail::write_fastfmt_value(target, p.first);
+        target.append(", ");
+        detail::write_fastfmt_value(target, p.second);
+        target.push_back(')');
+    }
+
+    /// @brief Format `std::optional` as its contained value or `"nullopt"`. / 格式化 `std::optional`（有值输出内容，空值输出 `"nullopt"`）。
+    template<class T>
+    inline void write_to_log(std::pmr::string& target, const std::optional<T>& opt) {
+        if (opt.has_value()) {
+            detail::write_fastfmt_value(target, *opt);
+        } else {
+            target.append("nullopt");
+        }
+    }
+
+    /// @brief Format the active alternative of `std::variant` via `std::visit`. / 通过 `std::visit` 格式化 `std::variant` 当前激活成员。
+    template<class... Ts>
+    inline void write_to_log(std::pmr::string& target, const std::variant<Ts...>& var) {
+        std::visit([&target](const auto& val) {
+            detail::write_fastfmt_value(target, val);
         }, var);
     }
 

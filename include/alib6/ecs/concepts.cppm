@@ -1,7 +1,7 @@
 /**
  * @file concepts.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief ECS 组件约束概念、依赖特征萃取与辅助基类
+ * @brief ECS component lifecycle concepts, dependency traits, and helper mixins / ECS 组件约束概念、依赖特征萃取与辅助基类 (alib6.ecs:concepts)
  * @version 6.0
  * @date 2026-08-26
  * 

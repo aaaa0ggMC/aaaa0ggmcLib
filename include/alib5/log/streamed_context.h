@@ -3,7 +3,7 @@
  * @brief StreamedContext template providing << chaining for log output with compile-time injection of write_to_log. / 流式输出处控制，主持write_to_log(类函数&全局函数)编译期注入
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
  * @version 0.1
- * @date 2026/10/26
+ * @date 2026/12/01
  *
  * @copyright Copyright(c)2025 aaaa0ggmc
  *
@@ -17,6 +17,7 @@
 #include <alib5/log/manipulator.h>
 #include <alib5/log/fastfmt.h>
 #include <alib5/adebug.h>
+#include <charconv>
 #include <format>
 
 #ifndef ALIB_DISABLE_GLM_EXTENSIONS
@@ -45,11 +46,15 @@ namespace alib5{
     };
 
     /**
-     * @brief Move-only streaming context that accumulates formatted output and uploads it to a LogFactory on termination; supports manipulators, format strings, omit/rate limiting, tags and self-forwarding objects.
+     * @brief Move-only streaming context that accumulates formatted output and uploads it to a LogFactory on termination; supports manipulators, format strings, omit/rate limiting, tags and self-forwarding objects. / 仅可移动的流式日志上下文，聚合输出并在终止符（`endlog`/`fls`/`std::endl`）处提交至 `LogFactory`。
      *
      * @par Original Comment:
      * 流式输出核心
      * @tparam LogFactory 类CRTP写法与LogFactory解耦，理论上只能接上LogFactory
+     * @note PMR & Thread-safety / 内存与线程安全:
+     *       `cache_str` and `tags` allocate from the owning `LogFactory`'s synchronized PMR allocators and are moved
+     *       directly into `LogMsg` on `upload()`. Intended as a single-thread temporary expression object;
+     *       reusing a context after `upload()` triggers `panic_if(context_used, ...)`.
      */
     template<class LogFactory> struct StreamedContext{
         /// @brief Reference to the owning LogFactory. 持有的LogFactory对象
@@ -161,14 +166,17 @@ namespace alib5{
             }else{
                 clen2 = cache_str.size();
             }
-            // 进行截断
-            if(clen + val.max_length < clen2){
-                cache_str.resize(clen + val.max_length);
+            // 进行截断（用差值比较，避免 max_length 很大时无符号加法溢出）
+            if(clen2 > clen && (clen2 - clen) > val.max_length){
+                if(cache_str.size() > clen && (cache_str.size() - clen) > val.max_length){
+                    cache_str.resize(clen + val.max_length);
+                }
                 if(val.need_fmt){
-                    std::format_to(
+                    size_t omitted = clen2 - clen - val.max_length;
+                    std::vformat_to(
                         std::back_inserter(cache_str),
-                        std::dynamic_format(val.omit_str),
-                        clen2 - clen - val.max_length
+                        val.omit_str,
+                        std::make_format_args(omitted)
                     );
                 }else cache_str.append(val.omit_str);
             }
@@ -180,13 +188,26 @@ namespace alib5{
         StreamedContext&& write(T && t) && {
             if(!context_valid)return std::move(*this);
             if(fmt_str.empty()){
+                using Decayed = std::decay_t<T>;
                 if constexpr(IsStringLike<T>) {
-                    cache_str.append(std::forward<T>(t));
+                    cache_str.append(std::string_view(t));
+                }else if constexpr(std::same_as<Decayed, bool>) {
+                    cache_str.append(t ? "true" : "false");
+                }else if constexpr(std::same_as<Decayed, char>) {
+                    cache_str.push_back(t);
+                }else if constexpr(std::integral<Decayed> && !std::same_as<Decayed, wchar_t> && !std::same_as<Decayed, char8_t> && !std::same_as<Decayed, char16_t> && !std::same_as<Decayed, char32_t>) {
+                    char buf[32];
+                    auto res = std::to_chars(buf, buf + sizeof(buf), t);
+                    cache_str.append(buf, static_cast<size_t>(res.ptr - buf));
+                }else if constexpr(std::floating_point<Decayed>) {
+                    char buf[64];
+                    auto res = std::to_chars(buf, buf + sizeof(buf), t);
+                    cache_str.append(buf, static_cast<size_t>(res.ptr - buf));
                 }else{
                     std::format_to(std::back_inserter(cache_str),"{}",t);
                 }
             }else{
-                std::vformat_to(std::back_inserter(cache_str),fmt_str.data(),
+                std::vformat_to(std::back_inserter(cache_str),fmt_str,
                     std::make_format_args(t)
                 );
                 try_restore_fmt();
@@ -287,7 +308,7 @@ namespace alib5{
         /// @brief Sets a persistent format string (caller must ensure it does not dangle within the statement). 支持设置格式化，需要保证局部不悬垂（应该没人会在一句话就把数据删除了吧）
         inline StreamedContext&& operator<<(const log_fmt & fmt) && {
             if(!context_valid)return std::move(*this);
-            fmt_str = fmt.fmt_str.data();
+            fmt_str = fmt.fmt_str;
             fmt_tmp = false;
             return std::move(*this);
         }
@@ -295,7 +316,7 @@ namespace alib5{
         /// @brief Sets a temporary format string (auto-cleared after one use). 支持设置格式化，需要保证局部不悬垂（应该没人会在一句话就把数据删除了吧）
         inline StreamedContext&& operator<<(const log_tfmt & fmt) && {
             if(!context_valid)return std::move(*this);
-            fmt_str = fmt.fmt_str.data();
+            fmt_str = fmt.fmt_str;
             fmt_tmp = true;
             return std::move(*this);
         }

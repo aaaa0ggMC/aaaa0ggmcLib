@@ -1,7 +1,7 @@
 /**
  * @file kmp.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief KMP 模式匹配算法与预计算上下文 KmpContext (alib6.algo:search.kmp)
+ * @brief Knuth-Morris-Pratt (KMP) pattern matching with PMR-backed precomputed KmpContext / KMP 模式匹配算法与预计算上下文 (alib6.algo:search.kmp)
  * @version 6.0
  * @date 2026-08-26
  * 

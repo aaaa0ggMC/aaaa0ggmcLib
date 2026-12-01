@@ -1,7 +1,7 @@
 /**
  * @file sync.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 协程同步原语 (Signal, WaitGroup, RepetitiveWork, ThreadingWork, Race) (alib6.co:sync)
+ * @brief Cooperative synchronization primitives (`Signal`, `WaitGroup`, `RepetitiveWork`, `ThreadingWork`, `Race`) / 协程同步原语 (alib6.co:sync)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -106,6 +106,7 @@ export namespace alib6::co {
                     fn();
                 }
                 d->store(true, std::memory_order_release);
+                d->notify_all();
             });
         }
 

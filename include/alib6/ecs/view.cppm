@@ -1,7 +1,7 @@
 /**
  * @file view.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief ECS 多组件联合查询视图 (类似 EnTT/Flecs 架构，自动选取最小基准池跳步过滤，支持 for_each 与解构迭代)
+ * @brief Multi-component ECS query view driving iteration from the smallest component pool / ECS 多组件联合查询视图 (alib6.ecs:view)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -48,6 +48,8 @@ export namespace alib6::ecs {
             std::tuple<ComponentPool<Components>*...> pools{};
             pmr::unordered_map<id_t, usize>::const_iterator current_it{};
             pmr::unordered_map<id_t, usize>::const_iterator end_it{};
+            Entity cached_entity{};
+            usize cached_slots[sizeof...(Components) ? sizeof...(Components) : 1]{};
 
             Iterator() = default;
 
@@ -113,6 +115,37 @@ export namespace alib6::ecs {
 
         [[nodiscard]] Iterator begin() const;
         [[nodiscard]] Iterator end() const;
+
+    private:
+        static auto select_min_pool_range(
+            const std::tuple<ComponentPool<Components>*...>& pools,
+            bool is_begin
+        ) {
+            using it_t = pmr::unordered_map<id_t, usize>::const_iterator;
+            ComponentPoolBase* min_pool = nullptr;
+            usize min_size = std::numeric_limits<usize>::max();
+            it_t cur{};
+            it_t last{};
+
+            auto check_pool = [&]<class C>(ComponentPool<C>* p) {
+                if (p && p->size() < min_size) {
+                    min_size = p->size();
+                    min_pool = p;
+                }
+            };
+            (check_pool(std::get<ComponentPool<Components>*>(pools)), ...);
+
+            bool picked = false;
+            auto extract = [&]<class C>(ComponentPool<C>* p) {
+                if (!picked && p && static_cast<ComponentPoolBase*>(p) == min_pool) {
+                    cur = is_begin ? p->mapper.begin() : p->mapper.end();
+                    last = p->mapper.end();
+                    picked = true;
+                }
+            };
+            (extract(std::get<ComponentPool<Components>*>(pools)), ...);
+            return std::pair{cur, last};
+        }
     };
 
 } // namespace alib6::ecs

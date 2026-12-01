@@ -1,7 +1,7 @@
 /**
  * @file perf.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief alib6 性能基准测试模块 (编译器屏障、防优化抑制、自动预热与统计分析)
+ * @brief Micro-benchmarking framework with compiler barriers, warmup, and PMR statistics / 性能基准测试模块 (alib6.perf)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -21,28 +21,43 @@ namespace pmr = std::pmr;
 
 export namespace alib6::perf {
 
+#if defined(_MSC_VER)
+#define ALIB6_PERF_ALWAYS_INLINE __forceinline
+#elif defined(__GNUC__) || defined(__clang__)
+#define ALIB6_PERF_ALWAYS_INLINE __attribute__((always_inline)) inline
+#else
+#define ALIB6_PERF_ALWAYS_INLINE inline
+#endif
+
     /**
      * @brief 阻止编译器优化掉目标变量 (防死代码消除 DCE)
      */
     template<typename T>
-    inline __attribute__((always_inline)) void do_not_optimize(const T& value) noexcept {
+    ALIB6_PERF_ALWAYS_INLINE void do_not_optimize(const T& value) noexcept {
 #if defined(__GNUC__) || defined(__clang__)
-        asm volatile("" : : "g"(value) : "memory");
+        if constexpr (sizeof(T) <= sizeof(void*) && std::is_trivially_copyable_v<T>) {
+            asm volatile("" : : "r,m"(value) : "memory");
+        } else {
+            asm volatile("" : : "g"(&value) : "memory");
+        }
 #else
-        static_cast<void>(value);
+        volatile const T* sink = &value;
+        static_cast<void>(sink);
 #endif
     }
 
     /**
      * @brief 发出编译器内存屏障，阻止指令跨行重排序
      */
-    inline __attribute__((always_inline)) void clobber_memory() noexcept {
+    ALIB6_PERF_ALWAYS_INLINE void clobber_memory() noexcept {
 #if defined(__GNUC__) || defined(__clang__)
         asm volatile("" : : : "memory");
 #else
-        // 其它平台回退
+        std::atomic_signal_fence(std::memory_order_seq_cst);
 #endif
     }
+
+#undef ALIB6_PERF_ALWAYS_INLINE
 
     /// @brief 默认热身时长 (毫秒)
     constexpr u32 warm_up_time_ms = 100;

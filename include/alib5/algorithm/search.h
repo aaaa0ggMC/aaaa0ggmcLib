@@ -1,7 +1,7 @@
 /**
  * @file search.h
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 一些基础的搜索算法 
+ * @brief Aggregate header for string/sequence search algorithms (plain, KMP). / 基础搜索算法聚合头（包含朴素匹配与 KMP）。
  * @version 5.0
  * @date 2026-07-16
  * 

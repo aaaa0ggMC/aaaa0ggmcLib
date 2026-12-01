@@ -63,16 +63,23 @@ namespace alib5::table::detail {
         static u32 decode_utf8(const unsigned char*& p, const unsigned char* end) noexcept {
             unsigned char c = *p++;
             if (c < 0x80) return c;
-            if ((c & 0xE0) == 0xC0 && p < end) return ((c & 0x1F) << 6) | (*p++ & 0x3F);
-            if ((c & 0xF0) == 0xE0 && p + 1 < end) {
-                u32 res = ((c & 0x0F) << 12) | ((p[0] & 0x3F) << 6) | (p[1] & 0x3F);
-                p += 2;
-                return res;
+            auto is_cont = [](unsigned char b) noexcept { return (b & 0xC0) == 0x80; };
+            if ((c & 0xE0) == 0xC0 && c >= 0xC2 && p < end && is_cont(*p)) {
+                return ((c & 0x1F) << 6) | (*p++ & 0x3F);
             }
-            if ((c & 0xF8) == 0xF0 && p + 2 < end) {
+            if ((c & 0xF0) == 0xE0 && p + 1 < end && is_cont(p[0]) && is_cont(p[1])) {
+                u32 res = ((c & 0x0F) << 12) | ((p[0] & 0x3F) << 6) | (p[1] & 0x3F);
+                if (res >= 0x800 && !(res >= 0xD800 && res <= 0xDFFF)) {
+                    p += 2;
+                    return res;
+                }
+            }
+            if ((c & 0xF8) == 0xF0 && p + 2 < end && is_cont(p[0]) && is_cont(p[1]) && is_cont(p[2])) {
                 u32 res = ((c & 0x07) << 18) | ((p[0] & 0x3F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F);
-                p += 3;
-                return res;
+                if (res >= 0x10000 && res <= 0x10FFFF) {
+                    p += 3;
+                    return res;
+                }
             }
             return 0xFFFD;
         }

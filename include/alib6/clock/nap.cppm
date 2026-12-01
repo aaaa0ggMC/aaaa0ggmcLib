@@ -1,7 +1,7 @@
 /**
  * @file nap.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 协程休眠生成器 (nap, nap0) (alib6.clock:nap)
+ * @brief Coroutine sleep and yield generators (nap, nap0) / 协程休眠与让出生成器 (alib6.clock:nap)
  * @version 6.0
  * @date 2026-08-26
  * 

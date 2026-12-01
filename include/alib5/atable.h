@@ -42,97 +42,114 @@ namespace alib5::table {
 
     namespace pmr = std::pmr;
 
-    /// @brief 列水平对齐模式
+    /// @brief Column horizontal alignment mode. / 列水平对齐模式。
     enum class ColAlign : u8 {
-        Left,
-        Center,
-        Right
+        Left,   ///< Align cell text to the left edge. / 左对齐。
+        Center, ///< Center cell text horizontally. / 水平居中。
+        Right   ///< Align cell text to the right edge. / 右对齐。
     };
 
-    /// @brief 行垂直对齐模式
+    /// @brief Row vertical alignment mode. / 行垂直对齐模式。
     enum class RowAlign : u8 {
-        Top,
-        Center,
-        Bottom
+        Top,    ///< Align cell lines to the top edge. / 顶部对齐。
+        Center, ///< Center cell lines vertically. / 垂直居中。
+        Bottom  ///< Align cell lines to the bottom edge. / 底部对齐。
     };
 
-    /// @brief 字符串行与列宽度计算信息
+    /**
+     * @brief Line slicing and visual column-width metrics computed for a UTF-8 string. / 字符串行切片与终端视觉列宽计算信息。
+     */
     struct StringCalcInfo {
+        /// @brief Individual lines split on `'\\n'`. / 按 `'\\n'` 切分后的行视图列表。
         pmr::vector<std::string_view> lines;
+        /// @brief Visual column width of each line. / 每一行对应的终端视觉列宽。
         pmr::vector<usize> cols;
+        /// @brief Maximum visual width across all lines. / 所有行中的最大视觉列宽。
         usize max_cols{0};
 
+        /**
+         * @brief Construct StringCalcInfo using @p mem for its PMR vectors. / 使用内存资源 @p mem 构造 StringCalcInfo。
+         * @param mem PMR memory resource (defaults to `get_default_resource()`). / PMR 内存资源。
+         */
         explicit StringCalcInfo(memory_resource* mem = get_default_resource())
             : lines(mem), cols(mem) {}
     };
 
-    /// @brief 计算 UTF-8 字符串在终端中的真实视觉行数与列宽 (精确支持中英文、CJK 汉字、Emoji 与全角符号)
+    /**
+     * @brief Compute visual line count and per-line terminal display width for a UTF-8 string (CJK, Emoji, fullwidth aware). / 计算 UTF-8 字符串在终端中的真实视觉行数与列宽（精确支持中英文、CJK 汉字、Emoji 与全角符号）。
+     * @param sv Input UTF-8 string view (must outlive returned `lines` views). / 输入 UTF-8 字符串视图（其生命周期需覆盖返回结果中的 `lines` 切片）。
+     * @param mem PMR memory resource for the returned vectors (defaults to `get_default_resource()`). / 用于返回向量的 PMR 内存资源。
+     * @return StringCalcInfo holding line slices, per-line visual widths, and maximum width. / 包含行切片、逐行列宽与最大宽度的 StringCalcInfo。
+     */
     [[nodiscard]] ALIB5_API StringCalcInfo calc_string_dimensions(std::string_view sv, memory_resource* mem = get_default_resource());
 
     /**
-     * @brief 表格边框与对齐排版配置
+     * @brief Table border glyphs, separators, padding, and default alignment settings. / 表格边框字符、分隔符、内边距与默认对齐排版配置。
      */
     struct TableConfig {
-        bool enable_lborder{true};
-        bool enable_rborder{true};
-        bool enable_top_border{true};
-        bool enable_bottom_border{true};
-        bool enable_mid_sep{true};
-        bool enable_line_sep{true};
+        bool enable_lborder{true};         ///< Enable left outer border. / 是否启用左外边框。
+        bool enable_rborder{true};         ///< Enable right outer border. / 是否启用右外边框。
+        bool enable_top_border{true};      ///< Enable top outer border. / 是否启用顶外边框。
+        bool enable_bottom_border{true};   ///< Enable bottom outer border. / 是否启用底外边框。
+        bool enable_mid_sep{true};         ///< Enable inner vertical column separators. / 是否启用列间垂直分隔符。
+        bool enable_line_sep{true};        ///< Enable inner horizontal row separators. / 是否启用行间水平分隔线。
 
-        std::string mid_column_sep{"│"};
-        std::string line_sep{"─"};
-        std::string mid_line_joint{"┼"};
+        std::string mid_column_sep{"│"};   ///< Inner vertical column separator glyph. / 列间垂直分隔符。
+        std::string line_sep{"─"};         ///< Inner horizontal row separator glyph. / 行间水平分隔线。
+        std::string mid_line_joint{"┼"};   ///< Junction glyph where row and column separators cross. / 行列分隔线交叉节点。
 
-        std::string lborder{"│"};
-        std::string rborder{"│"};
-        std::string lline_joint{"├"};
-        std::string rline_joint{"┤"};
+        std::string lborder{"│"};          ///< Left outer border glyph. / 左外边框字符。
+        std::string rborder{"│"};          ///< Right outer border glyph. / 右外边框字符。
+        std::string lline_joint{"├"};      ///< Left outer border junction for row separators. / 左外边框行分隔连接符。
+        std::string rline_joint{"┤"};      ///< Right outer border junction for row separators. / 右外边框行分隔连接符。
 
-        std::string top_border{"─"};
-        std::string top_joint{"┬"};
-        std::string top_left{"╭"};
-        std::string top_right{"╮"};
+        std::string top_border{"─"};       ///< Top outer border horizontal glyph. / 顶外边框水平字符。
+        std::string top_joint{"┬"};        ///< Top outer border column junction glyph. / 顶外边框列连接符。
+        std::string top_left{"╭"};         ///< Top-left corner glyph. / 左上角字符。
+        std::string top_right{"╮"};        ///< Top-right corner glyph. / 右上角字符。
 
-        std::string bottom_border{"─"};
-        std::string bottom_joint{"┴"};
-        std::string bottom_left{"╰"};
-        std::string bottom_right{"╯"};
+        std::string bottom_border{"─"};    ///< Bottom outer border horizontal glyph. / 底外边框水平字符。
+        std::string bottom_joint{"┴"};     ///< Bottom outer border column junction glyph. / 底外边框列连接符。
+        std::string bottom_left{"╰"};      ///< Bottom-left corner glyph. / 左下角字符。
+        std::string bottom_right{"╯"};     ///< Bottom-right corner glyph. / 右下角字符。
 
-        usize base_padding{1};
-        bool wrap_new_line{false};
-        ColAlign col_align{ColAlign::Left};
-        RowAlign row_align{RowAlign::Top};
+        usize base_padding{1};             ///< Horizontal padding spaces on both sides of each cell. / 单元格左右基础留白空格数。
+        bool wrap_new_line{false};         ///< Emit a trailing `'\\n'` after the bottom border if true. / 是否在底边框后追加换行。
+        ColAlign col_align{ColAlign::Left}; ///< Default column horizontal alignment. / 默认列水平对齐模式。
+        RowAlign row_align{RowAlign::Top};  ///< Default row vertical alignment. / 默认行垂直对齐模式。
 
-        /// @brief 圆角边框风格 (默认)
+        /// @brief Rounded-corner Unicode box preset (default). / 圆角边框风格（默认）。
         static ALIB5_API TableConfig unicode_rounded();
-        /// @brief 经典直角 Unicode 边框风格
+        /// @brief Classic sharp-corner Unicode box preset. / 经典直角 Unicode 边框风格。
         static ALIB5_API TableConfig unicode_box();
-        /// @brief 双线高亮边框风格
+        /// @brief Double-line Unicode box preset. / 双线高亮边框风格。
         static ALIB5_API TableConfig double_line();
-        /// @brief 虚线点缀风格
+        /// @brief Dotted-separator modern style preset. / 虚线点缀风格。
         static ALIB5_API TableConfig modern_dot();
-        /// @brief Markdown 表格兼容格式
+        /// @brief Markdown pipe-table compatible preset. / Markdown 表格兼容格式。
         static ALIB5_API TableConfig markdown();
-        /// @brief 极简现代风格 (无外边框)
+        /// @brief Minimalist borderless style preset. / 极简现代风格（无外边框）。
         static ALIB5_API TableConfig minimal();
-        /// @brief 纯 ASCII 跨平台终端兼容风格
+        /// @brief Pure-ASCII cross-platform terminal compatible preset. / 纯 ASCII 跨平台终端兼容风格。
         static ALIB5_API TableConfig ascii_classic();
     };
 
-    /// @brief 单元格行列坐标
+    /// @brief Zero-based `(row, col)` cell coordinates. / 单元格行列坐标。
     struct Pos {
-        u32 row{0};
-        u32 col{0};
+        u32 row{0}; ///< Zero-based row index. / 行号（从 0 开始）。
+        u32 col{0}; ///< Zero-based column index. / 列号（从 0 开始）。
 
+        /// @brief Lexicographical three-way comparison by `(row, col)`. / 按 `(row, col)` 字典序三路比较。
         constexpr auto operator<=>(const Pos& other) const noexcept {
             return std::tie(row, col) <=> std::tie(other.row, other.col);
         }
+        /// @brief Equality comparison of row and column indices. / 行列坐标相等性比较。
         constexpr bool operator==(const Pos& other) const noexcept {
             return row == other.row && col == other.col;
         }
     };
 
+    /// @brief Strict-weak-order comparator ordering @ref Pos keys by `(row, col)`. / 按 `(row, col)` 排序的 @ref Pos 比较器。
     struct PosCompare {
         constexpr bool operator()(const Pos& a, const Pos& b) const noexcept {
             return std::tie(a.row, a.col) < std::tie(b.row, b.col);
@@ -142,33 +159,48 @@ namespace alib5::table {
     class Table;
 
     /**
-     * @brief 表格单元格 (支持流式写入、标签注入、对齐覆盖、嵌套表格与多行排版)
+     * @brief Table cell supporting streamed formatting, color/style tag injection, alignment overrides, nested tables, and multi-line layout. / 表格单元格（支持流式写入、标签注入、对齐覆盖、嵌套表格与多行排版）。
+     * @note PMR: `cache_str`, `tags`, and `info` allocate using the memory resource passed to the constructor. / PMR：`cache_str`、`tags` 与 `info` 均通过构造函数传入的 `mem` 分配。
      */
     struct Cell {
-        pmr::string cache_str;
-        pmr::vector<alib5::LogCustomTag> tags;
-        StringCalcInfo info;
-        bool calced{false};
-        std::optional<ColAlign> col_alignment;
-        std::optional<RowAlign> row_alignment;
+        pmr::string cache_str;                      ///< Accumulated cell text buffer. / 累积的单元格文本缓冲。
+        pmr::vector<alib5::LogCustomTag> tags;      ///< Inline log tags positioned within @ref cache_str. / 嵌入文本偏移处的日志标签列表。
+        StringCalcInfo info;                        ///< Cached line/width metrics for @ref cache_str. / @ref cache_str 的缓存尺寸信息。
+        bool calced{false};                         ///< Whether @ref info is up to date. / @ref info 缓存是否有效。
+        std::optional<ColAlign> col_alignment;      ///< Optional per-cell horizontal alignment override. / 可选单元格水平对齐覆盖。
+        std::optional<RowAlign> row_alignment;      ///< Optional per-cell vertical alignment override. / 可选单元格垂直对齐覆盖。
 
+        /**
+         * @brief Construct an empty Cell backed by @p mem. / 使用内存资源 @p mem 构造空单元格。
+         * @param mem PMR memory resource (defaults to `get_default_resource()`). / PMR 内存资源。
+         */
         explicit Cell(memory_resource* mem = get_default_resource())
             : cache_str(mem)
             , tags(mem)
             , info(mem) {}
 
+        /// @brief Clear cell text and tags, invalidating cached dimensions. / 清空单元格文本与标签，并使尺寸缓存失效。
         void clear() {
             cache_str.clear();
             tags.clear();
             calced = false;
         }
 
+        /// @brief Override horizontal alignment and return `*this`. / 设置单元格水平对齐方式并返回 `*this`。
         Cell& align(ColAlign ca) noexcept { col_alignment = ca; return *this; }
+        /// @brief Override vertical alignment and return `*this`. / 设置单元格垂直对齐方式并返回 `*this`。
         Cell& align(RowAlign ra) noexcept { row_alignment = ra; return *this; }
+        /// @brief Override both horizontal and vertical alignments and return `*this`. / 同时设置水平与垂直对齐方式并返回 `*this`。
         Cell& align(ColAlign ca, RowAlign ra) noexcept { col_alignment = ca; row_alignment = ra; return *this; }
 
+        /// @brief Return a read-only view of @ref cache_str. / 返回单元格文本缓冲的只读视图。
         [[nodiscard]] std::string_view view() const noexcept { return cache_str; }
 
+        /**
+         * @brief Inject a `log_tag` (e.g. color/style) at the current end of @ref cache_str. / 在当前文本末尾位置注入日志标签（如颜色或样式）。
+         * @param t Tag descriptor to attach. / 待注入的标签描述。
+         * @return Reference to `*this`. / 返回 `*this`。
+         */
         Cell& operator<<(alib5::log_tag t) {
             // alib5 的 LogCustomTag 是聚合类型（无 (cat,payload) 构造函数），逐字段赋值
             auto& tag = tags.emplace_back();
@@ -178,22 +210,33 @@ namespace alib5::table {
             return *this;
         }
 
+        /// @brief No-op stream manipulator overload; returns `*this`. / 空操作流操纵子重载，直接返回 `*this`。
         Cell& operator<<(alib5::log_nop) noexcept {
             return *this;
         }
 
+        /// @brief Render a nested mutable `Table` directly into this cell. / 将嵌套的可变 `Table` 渲染写入当前单元格。
         Cell& operator<<(Table& inner_tbl);
+        /// @brief Render a nested const `Table` directly into this cell. / 将嵌套的只读 `Table` 渲染写入当前单元格。
         Cell& operator<<(const Table& inner_tbl);
 
+        /// @brief Replace cell content with a rendered nested mutable `Table`. / 清空当前单元格并写入嵌套可变 `Table`。
         Cell& operator=(Table& inner_tbl) {
             clear();
             return (*this << inner_tbl);
         }
+        /// @brief Replace cell content with a rendered nested const `Table`. / 清空当前单元格并写入嵌套只读 `Table`。
         Cell& operator=(const Table& inner_tbl) {
             clear();
             return (*this << inner_tbl);
         }
 
+        /**
+         * @brief Stream arbitrary string-like, `write_to_log`-aware, or `std::formattable` values into this cell. / 向单元格流式追加字符串、支持 `write_to_log` 的对象或可格式化值。
+         * @tparam T Value type to append. / 待追加的值类型。
+         * @param val Value to format/append. / 待格式化并写入的值。
+         * @return Reference to `*this`. / 返回 `*this`。
+         */
         template<class T>
             requires (!std::same_as<std::decay_t<T>, alib5::log_tag> &&
                       !std::same_as<std::decay_t<T>, alib5::log_nop> &&
@@ -206,39 +249,45 @@ namespace alib5::table {
             } else {
                 std::format_to(std::back_inserter(cache_str), "{}", std::forward<T>(val));
             }
+            calced = false;
             return *this;
         }
     };
 
     /**
-     * @brief 现代化表格生成与排版器
+     * @brief PMR-aware Unicode/ASCII table builder and layout renderer. / 现代化表格生成与排版器（全面支持 PMR、UTF-8 宽字符排版与嵌套表格）。
+     * @note PMR & thread safety: all internal containers (`cells`, `restore_tags`, and scratch layout buffers) allocate from @ref resource. Not thread-safe for concurrent mutation or rendering. / PMR 与线程安全：内部容器与临时排版缓冲均使用 @ref resource 分配；并发修改或渲染非线程安全。
      */
     class Table {
     public:
+        /// @brief Sparse PMR map storing populated cells keyed by `(row, col)`. / 基于 PMR 的稀疏单元格映射表。
         using data_t = pmr::map<Pos, Cell, PosCompare>;
 
-        TableConfig config;
-        data_t cells;
-        memory_resource* resource;
-        std::optional<Cell> default_cell;
+        TableConfig config;                         ///< Active border, padding, and alignment settings. / 当前边框、留白与对齐配置。
+        data_t cells;                               ///< Sparse cell storage. / 稀疏单元格映射表。
+        memory_resource* resource;                  ///< PMR memory resource backing cells and rendering scratchpads. / 底层 PMR 内存资源。
+        std::optional<Cell> default_cell;           ///< Optional default cell template (reserved). / 可选默认单元格模板（预留）。
 
-        usize top_row{std::numeric_limits<usize>::max()};
-        usize left_col{std::numeric_limits<usize>::max()};
-        usize bottom_row{0};
-        usize right_col{0};
-        bool view_fixed{false};
+        usize top_row{std::numeric_limits<usize>::max()};   ///< Minimum active row bound. / 当前有效起始行边界。
+        usize left_col{std::numeric_limits<usize>::max()};  ///< Minimum active column bound. / 当前有效起始列边界。
+        usize bottom_row{0};                                ///< Maximum active row bound (inclusive). / 当前有效结束行边界（含）。
+        usize right_col{0};                                 ///< Maximum active column bound (inclusive). / 当前有效结束列边界（含）。
+        bool view_fixed{false};                             ///< Whether viewport bounds were pinned via set_view(). / 是否通过 set_view() 固定了视口边界。
 
-        pmr::vector<alib5::LogCustomTag> restore_tags;
+        pmr::vector<alib5::LogCustomTag> restore_tags;      ///< Tags appended at the end of tagged cells (defaults to color reset). / 含标签单元格末尾追加的恢复标签（默认含颜色重置）。
 
+        /// @brief Row proxy returned by `Table::operator[](row)`. / `Table::operator[](row)` 返回的行索引代理。
         struct RowProxy {
-            Table& tbl;
-            u32 row;
+            Table& tbl; ///< Owning Table reference. / 所属 Table 引用。
+            u32 row;    ///< Target zero-based row index. / 目标行号（从 0 开始）。
 
+            /// @brief Column/cell proxy returned by `RowProxy::operator[](col)`. / `RowProxy::operator[](col)` 返回的单元格代理。
             struct ColProxy {
-                Table& tbl;
-                u32 row;
-                u32 col;
+                Table& tbl; ///< Owning Table reference. / 所属 Table 引用。
+                u32 row;    ///< Target row index. / 目标行号。
+                u32 col;    ///< Target column index. / 目标列号。
 
+                /// @brief Access or lazily emplace the Cell at `(row, col)` using `tbl.resource`. / 获取或惰性创建 `(row, col)` 处的 Cell（使用 `tbl.resource`）。
                 [[nodiscard]] Cell& get() {
                     auto [it, _] = tbl.cells.try_emplace(
                         Pos{.row = row, .col = col},
@@ -247,18 +296,24 @@ namespace alib5::table {
                     return it->second;
                 }
 
+                /// @brief Override cell horizontal alignment and return `*this`. / 设置单元格水平对齐并返回 `*this`。
                 ColProxy& align(ColAlign ca) { get().align(ca); return *this; }
+                /// @brief Override cell vertical alignment and return `*this`. / 设置单元格垂直对齐并返回 `*this`。
                 ColProxy& align(RowAlign ra) { get().align(ra); return *this; }
+                /// @brief Override cell horizontal and vertical alignment and return `*this`. / 同时设置单元格水平与垂直对齐并返回 `*this`。
                 ColProxy& align(ColAlign ca, RowAlign ra) { get().align(ca, ra); return *this; }
 
+                /// @brief Clear the cell's text and tags. / 清空单元格内容与标签。
                 void clear() { get().clear(); }
 
+                /// @brief Stream @p val into the cell and return `*this`. / 向单元格流式追加 @p val 并返回 `*this`。
                 template<class T>
                 ColProxy& operator<<(T&& val) {
                     get() << std::forward<T>(val);
                     return *this;
                 }
 
+                /// @brief Clear the cell, stream @p val, and return `*this`. / 清空单元格后写入 @p val 并返回 `*this`。
                 template<class T>
                 ColProxy& operator=(T&& val) {
                     clear();
@@ -267,6 +322,7 @@ namespace alib5::table {
                 }
             };
 
+            /// @brief Select column @p col in this row, expanding horizontal bounds unless `view_fixed`. / 选中本行第 @p col 列，未固定视口时自动扩展列边界。
             ColProxy operator[](u32 col) {
                 if (!tbl.view_fixed) {
                     if (col < tbl.left_col) tbl.left_col = col;
@@ -277,6 +333,11 @@ namespace alib5::table {
         };
 
     public:
+        /**
+         * @brief Construct an empty Table with @p cfg and PMR memory resource @p mem. / 使用配置 @p cfg 与内存资源 @p mem 构造空表格。
+         * @param cfg Table border and alignment preset (defaults to `TableConfig::unicode_rounded()`). / 表格样式与对齐配置。
+         * @param mem PMR memory resource (defaults to `get_default_resource()`). / PMR 内存资源。
+         */
         explicit Table(
             TableConfig cfg = TableConfig::unicode_rounded(),
             memory_resource* mem = get_default_resource()
@@ -287,6 +348,13 @@ namespace alib5::table {
             add_restore_tag(alib5::lot::color(alib5::lot::Color::None));
         }
 
+        /**
+         * @brief Construct a Table and immediately populate it via callback `fn(*this)`. / 构造表格并立即调用回调 `fn(*this)` 填充内容。
+         * @tparam Fn Invocable accepting `Table&`. / 接收 `Table&` 的可调用对象类型。
+         * @param fn Builder callback invoked with `*this`. / 表格构建回调。
+         * @param cfg Table style preset. / 表格样式配置。
+         * @param mem PMR memory resource. / PMR 内存资源。
+         */
         template<class Fn>
             requires std::invocable<Fn, Table&>
         explicit Table(
@@ -297,6 +365,7 @@ namespace alib5::table {
             fn(*this);
         }
 
+        /// @brief Select row @p row, expanding vertical bounds unless `view_fixed`. / 选中第 @p row 行，未固定视口时自动扩展行边界。
         RowProxy operator[](u32 row) {
             if (!view_fixed) {
                 if (row < top_row) top_row = row;
@@ -305,23 +374,50 @@ namespace alib5::table {
             return RowProxy{*this, row};
         }
 
+        /**
+         * @brief Pin the rendered viewport to `[row, row + row_count) x [col, col + col_count)`. / 固定表格渲染视口范围。
+         * @param row Starting row index. / 起始行号。
+         * @param col Starting column index. / 起始列号。
+         * @param row_count Number of rows to render (0 yields an empty view). / 渲染行数（0 表示空视图）。
+         * @param col_count Number of columns to render (0 yields an empty view). / 渲染列数（0 表示空视图）。
+         */
         void set_view(u32 row, u32 col, u32 row_count, u32 col_count) noexcept {
+            if (row_count == 0 || col_count == 0) {
+                top_row = std::numeric_limits<usize>::max();
+                left_col = std::numeric_limits<usize>::max();
+                bottom_row = 0;
+                right_col = 0;
+                view_fixed = true;
+                return;
+            }
             top_row = row;
             left_col = col;
-            bottom_row = row + row_count - 1;
-            right_col = col + col_count - 1;
+            bottom_row = static_cast<usize>(row) + row_count - 1;
+            right_col = static_cast<usize>(col) + col_count - 1;
             view_fixed = true;
         }
 
+        /// @brief Swap all cells between rows @p r1 and @p r2 in-place. / 原地交换第 @p r1 行与第 @p r2 行的所有单元格。
         void ALIB5_API swap_rows(u32 r1, u32 r2);
+        /// @brief Swap all cells between columns @p c1 and @p c2 in-place. / 原地交换第 @p c1 列与第 @p c2 列的所有单元格。
         void ALIB5_API swap_cols(u32 c1, u32 c2);
 
+        /**
+         * @brief Register a restore tag emitted at the end of any cell containing tags. / 添加恢复标签（当单元格包含标签时在其末尾自动追加）。
+         * @param tag Tag descriptor to append to @ref restore_tags. / 待追加的恢复标签。
+         */
         void add_restore_tag(alib5::log_tag tag) {
             auto& t = restore_tags.emplace_back();
             t.category = tag.category;
             t.payload = tag.payload;
         }
 
+        /**
+         * @brief Render the table to a `pmr::string` using @p mem (defaults to `this->resource`). / 将表格渲染为 `pmr::string`（默认使用表格自身的 `resource`）。
+         * @param mem PMR memory resource for the returned string (`nullptr` uses `this->resource`). / 返回字符串使用的 PMR 内存资源（`nullptr` 表示使用 `this->resource`）。
+         * @return Rendered table string. / 渲染后的表格字符串。
+         * @note Mutates lazy cell dimension caches via `const_cast` internally; not safe for concurrent `str()` calls on the same `Table` without external synchronization. / 内部通过 `const_cast` 更新单元格尺寸缓存，并发调用 `str()` 需外部同步。
+         */
         [[nodiscard]] pmr::string str(memory_resource* mem = nullptr) const {
             if (!mem) mem = resource;
             pmr::string buf(mem);
@@ -334,17 +430,24 @@ namespace alib5::table {
             return buf;
         }
 
+        /// @brief Append `str()` into a log-like target exposing `append()`. / 将渲染结果追加到支持 `append()` 的日志目标。
         template<class Target>
         void write_to_log(Target& tg) const {
             tg.append(str());
         }
 
+        /// @brief StreamedContext adaptor forwarding rendered output and custom tags into @p ctx. / 流式上下文适配器，将表格内容与标签渲染输出到 @p ctx。
         template<class CTX>
         CTX&& self_forward(CTX&& ctx) {
             render_into_context(ctx);
             return std::move(ctx);
         }
 
+        /**
+         * @brief Render the table directly into @p ctx (string sink, `CellContext`, or `StreamedContext`), forwarding inline tags where supported. / 将表格直接渲染至 @p ctx，并在目标支持时同步映射与重置内联日志标签。
+         * @tparam CTX Sink context type. / 目标输出上下文类型。
+         * @param ctx Output context receiving chunks and optional tags. / 接收文本片段与可选标签的输出上下文。
+         */
         template<class CTX>
         void render_into_context(CTX& ctx) {
             if (cells.empty()) return;
@@ -356,8 +459,8 @@ namespace alib5::table {
             usize total_rows = access_row(bottom_row) + 1;
             usize total_cols = access_col(right_col) + 1;
 
-            std::vector<usize> col_widths(total_cols, 0);
-            std::vector<usize> row_heights(total_rows, 0);
+            pmr::vector<usize> col_widths(total_cols, 0, resource);
+            pmr::vector<usize> row_heights(total_rows, 0, resource);
 
             // 预处理所有单元格字符串尺寸
             for (auto& [pos, cell] : cells) {
@@ -385,18 +488,33 @@ namespace alib5::table {
                 if (h == 0) h = 1;
             }
 
-            auto make_spaces = [](usize count) -> pmr::string {
-                return pmr::string(count, ' ');
+            pmr::string space_scratch(64, ' ', resource);
+            pmr::string rep_scratch(resource);
+            std::string_view rep_pattern{};
+
+            auto make_spaces = [&](usize count) -> std::string_view {
+                if (count == 0) return {};
+                if (count > space_scratch.size()) {
+                    space_scratch.resize(count, ' ');
+                }
+                return std::string_view(space_scratch.data(), count);
             };
 
-            auto repeat_str = [](std::string_view pattern, usize count) -> pmr::string {
-                pmr::string res;
-                if (pattern.empty() || count == 0) return res;
-                res.reserve(pattern.size() * count);
-                for (usize i = 0; i < count; ++i) {
-                    res.append(pattern);
+            auto repeat_str = [&](std::string_view pattern, usize count) -> std::string_view {
+                if (pattern.empty() || count == 0) return {};
+                const usize need = pattern.size() * count;
+                if (rep_pattern != pattern) {
+                    rep_scratch.clear();
+                    rep_pattern = pattern;
                 }
-                return res;
+                const usize current = rep_scratch.size() / pattern.size();
+                if (current < count) {
+                    rep_scratch.reserve(need);
+                    for (usize i = current; i < count; ++i) {
+                        rep_scratch.append(pattern);
+                    }
+                }
+                return std::string_view(rep_scratch.data(), need);
             };
 
             auto append_chunk = [&](std::string_view s) {
@@ -580,6 +698,7 @@ namespace alib5::table {
             pmr::vector<alib5::LogCustomTag>& tags;
         } ctx{*this, cache_str, tags};
         inner_tbl.render_into_context(ctx);
+        calced = false;
         return *this;
     }
 
@@ -590,7 +709,15 @@ namespace alib5::table {
     // ==================== 基准测试结果表格生成助手 ====================
 
     /**
-     * @brief 将多个 BenchmarkResults 生成结构化统计表格
+     * @brief Build a structured Table summarizing multiple `BenchmarkResults` entries. / 将多个 BenchmarkResults 生成结构化统计表格。
+     * @tparam Fn Optional post-build callback type (`Fn(Table&)`). / 可选成品表格回调类型。
+     * @tparam ForwardFn Optional callback type invoked before @p fn (`ForwardFn(Table&)`). / 可选前向追加回调类型。
+     * @param results Vector of benchmark results to tabulate. / 基准测试结果集合。
+     * @param fn Optional callback invoked with the populated Table. / 可选回调，接收填充完毕的表格。
+     * @param ifwd Optional callback invoked prior to @p fn to inject extra rows/columns. / 可选回调，在 @p fn 之前注入额外行列。
+     * @param cfg Table style configuration (defaults to `TableConfig::unicode_rounded()`). / 表格样式配置。
+     * @param mem PMR memory resource for the returned Table (defaults to `get_default_resource()`). / 表格使用的 PMR 内存资源。
+     * @return Constructed `Table`. / 构造完成的 `Table`。
      */
     template<class Fn = std::nullptr_t, class ForwardFn = std::nullptr_t>
     inline Table make_table(
@@ -646,7 +773,13 @@ namespace alib5::table {
     }
 
     /**
-     * @brief 便捷重载：单个 BenchmarkResults 生成表格
+     * @brief Convenience overload rendering a single `BenchmarkResults` into a Table. / 便捷重载：将单个 BenchmarkResults 渲染为表格。
+     * @tparam Fn Optional callback type (`Fn(Table&)`). / 可选回调类型。
+     * @param result Single benchmark result to tabulate. / 单个基准测试结果。
+     * @param fn Optional callback invoked with the populated Table. / 可选表格回调。
+     * @param cfg Table style configuration. / 表格样式配置。
+     * @param mem PMR memory resource for the returned Table. / PMR 内存资源。
+     * @return Constructed `Table`. / 构造完成的 `Table`。
      */
     template<class Fn = std::nullptr_t>
     inline Table make_table(
@@ -660,7 +793,15 @@ namespace alib5::table {
     }
 
     /**
-     * @brief 两个 BenchmarkResults 对比表格生成
+     * @brief Build a comparison Table contrasting two `BenchmarkResults` with a relative-diff row. / 生成两个 BenchmarkResults 的对比表格并附带相对差异行。
+     * @tparam Fn Optional callback type (`Fn(Table&)`). / 可选回调类型。
+     * @param a First benchmark result (baseline candidate A). / 第一个基准测试结果。
+     * @param b Second benchmark result (reference B). / 第二个基准测试结果。
+     * @param precision Reserved precision parameter (percentage diff formats with 2 decimals). / 保留精度参数。
+     * @param fn Optional callback invoked with the populated Table. / 可选表格回调。
+     * @param cfg Table style configuration. / 表格样式配置。
+     * @param mem PMR memory resource for the returned Table. / PMR 内存资源。
+     * @return Constructed comparison `Table`. / 构造完成的对比表格。
      */
     template<class Fn = std::nullptr_t>
     inline Table make_table_compare(
@@ -697,7 +838,21 @@ namespace alib5::table {
     }
 
     /**
-     * @brief 即时压测两个可调用对象并生成对比表格
+     * @brief Benchmark two callables back-to-back and render a comparison Table. / 即时压测两个可调用对象并生成对比表格。
+     * @tparam Times Iterations per turn (default 1000). / 每轮迭代次数（默认 1000）。
+     * @tparam Turns Number of repeated turns (default 10). / 重复轮数（默认 10）。
+     * @tparam Fn1 First callable type. / 第一个被测可调用对象类型。
+     * @tparam Fn2 Second callable type. / 第二个被测可调用对象类型。
+     * @tparam Fn Optional post-build callback type. / 可选表格回调类型。
+     * @param name1 Display name for @p fn1. / @p fn1 显示名称。
+     * @param fn1 First callable to benchmark. / 第一个被测可调用对象。
+     * @param name2 Display name for @p fn2. / @p fn2 显示名称。
+     * @param fn2 Second callable to benchmark. / 第二个被测可调用对象。
+     * @param precision Reserved precision parameter forwarded to make_table_compare(). / 传递给 make_table_compare() 的精度参数。
+     * @param fn Optional callback invoked with the built Table. / 可选表格回调。
+     * @param cfg Table style configuration. / 表格样式配置。
+     * @param mem PMR memory resource for the returned Table. / PMR 内存资源。
+     * @return Constructed comparison `Table`. / 构造完成的对比表格。
      */
     template<usize Times = 1000, usize Turns = 10, class Fn1, class Fn2, class Fn = std::nullptr_t>
     inline Table make_table_compare_bench(
@@ -723,6 +878,7 @@ namespace alib5 {
 }
 
 namespace std {
+    /// @brief `std::formatter` specialization rendering `alib5::table::Table` via `tbl.str()`. / 将 `alib5::table::Table` 经 `tbl.str()` 格式化的 `std::formatter` 特化。
     template<>
     struct formatter<alib5::table::Table> : formatter<string_view> {
         auto format(const alib5::table::Table& tbl, format_context& ctx) const {

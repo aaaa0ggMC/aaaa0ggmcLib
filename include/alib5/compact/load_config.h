@@ -82,11 +82,14 @@ namespace alib5::compact_detail {
 namespace alib5::compact {
 
     /**
-     * @brief 已解析数据树 -> 强类型配置 T
-     * @note 生成/编译 Schema 失败（alib5 自身 BUG）直接 panic
-     * @note 校验会就地往 doc 注入 schema 默认值
-     * @param ignore_missing 是否忽略 schema 中缺席的键（稀疏配置通常传 true；默认与 Validator::validate 一致）
-     * @note ALib5 的 from_adata 为 panic 式错误处理（无返回码），因此反序列化阶段的失败直接 panic
+     * @brief Parse and validate an already-parsed `AData` tree into strongly-typed config @p in. / 已解析数据树 -> 强类型配置 `T`。
+     * @tparam T Target reflected configuration struct. / 目标反射配置结构体。
+     * @param doc Mutable parsed data tree (schema default values are injected in-place during validation). / 已解析的数据树（校验阶段会就地注入 schema 默认值，故非 const）。
+     * @param in Output configuration instance populated on validation success. / 校验通过后填充的目标配置实例。
+     * @param allocator PMR memory resource used for schema generation, validator, and diagnostics. / 用于 Schema 生成、校验器及诊断输出的 PMR 内存资源。
+     * @param ignore_missing Whether to ignore keys missing from the input when absent in @p doc (sparse configs). / 是否忽略 schema 中缺席的键（稀疏配置通常传 `true`；默认与 `Validator::validate` 一致）。
+     * @return `Validator::Result` describing validation success or errors/missing keys. / 描述校验结果与诊断信息的 `Validator::Result`。
+     * @note Schema generation/compilation failures indicate an alib5 reflection/annotation bug and trigger `panicf_if`; `from_adata` also uses panic-style handling on deserialization errors. / 生成/编译 Schema 失败（alib5 自身 BUG）直接 panic；`from_adata` 反序列化阶段亦采用 panic 式错误处理。
      */
     template<class T>
     Validator::Result load_config_from_adata(
@@ -115,9 +118,14 @@ namespace alib5::compact {
     }
 
     /**
-     * @brief 内存中的配置文本 -> 强类型配置 T
-     * @tparam T 目标配置结构体
-     * @tparam DataParser 数据解析器（默认 JSON，可显式指定 TOML 等）
+     * @brief Parse, validate, and deserialize in-memory configuration text into @p in. / 内存中的配置文本 -> 强类型配置 `T`。
+     * @tparam T Target reflected configuration struct. / 目标配置结构体。
+     * @tparam DataParser Data format policy (defaults to `data::JSON`; e.g. `data::TOML`). / 数据解析器（默认 JSON，可显式指定 TOML 等）。
+     * @param content Raw configuration text in memory. / 内存中的配置文本。
+     * @param in Output configuration instance. / 输出配置实例。
+     * @param allocator PMR memory resource for parsing, validation, and diagnostics. / 用于解析、校验与诊断的 PMR 内存资源。
+     * @param ignore_missing Whether to ignore missing keys during validation. / 校验时是否忽略缺失键。
+     * @return `Validator::Result` indicating parse/validation outcome. / 解析与校验结果。
      */
     template<class T, class DataParser = data::JSON>
     Validator::Result load_config_from_memory(
@@ -138,7 +146,14 @@ namespace alib5::compact {
     }
 
     /**
-     * @brief FileEntry -> 强类型配置 T
+     * @brief Load, parse, validate, and deserialize a configuration `io::FileEntry` into @p in. / `FileEntry` -> 强类型配置 `T`。
+     * @tparam T Target reflected configuration struct. / 目标配置结构体。
+     * @tparam DataParser Data format policy (defaults to `data::JSON`). / 数据解析器（默认 JSON）。
+     * @param entry File entry pointing to the configuration file. / 指向配置文件的 `FileEntry`。
+     * @param in Output configuration instance. / 输出配置实例。
+     * @param allocator PMR memory resource for parsing, validation, and diagnostics. / PMR 内存资源。
+     * @param ignore_missing Whether to ignore missing keys during validation. / 校验时是否忽略缺失键。
+     * @return `Validator::Result` indicating load/parse/validation outcome. / 装载、解析与校验结果。
      */
     template<class T, class DataParser = data::JSON>
     Validator::Result load_config_from_entry(
@@ -165,8 +180,15 @@ namespace alib5::compact {
     }
 
     /**
-     * @brief 配置文件路径 -> 强类型配置 T
-     * @note 文件不存在不算致命错误：result.success = false，调用方可退回默认配置
+     * @brief Load, parse, validate, and deserialize a configuration file at @p path into @p in. / 配置文件路径 -> 强类型配置 `T`。
+     * @tparam T Target reflected configuration struct. / 目标配置结构体。
+     * @tparam DataParser Data format policy (defaults to `data::JSON`). / 数据解析器（默认 JSON）。
+     * @param path Path to the configuration file. / 配置文件路径。
+     * @param in Output configuration instance. / 输出配置实例。
+     * @param allocator PMR memory resource for IO, parsing, validation, and diagnostics. / PMR 内存资源。
+     * @param ignore_missing Whether to ignore missing keys during validation. / 校验时是否忽略缺失键。
+     * @return `Validator::Result` indicating outcome. / 装载与校验结果。
+     * @note Missing files are non-fatal: `result.success = false`, allowing callers to fall back to defaults. / 文件不存在不算致命错误：`result.success = false`，调用方可退回默认配置。
      */
     template<class T, class DataParser = data::JSON>
     Validator::Result load_config_from_file(
@@ -186,8 +208,14 @@ namespace alib5::compact {
     }
 
     /**
-     * @brief 已解析数据树 -> 强类型配置 T（失败时返回默认值并经 ErrorWrapper 上报，alib6 形状）
-     * @note 与上面三参的旧口味并存：显式传入 ErrorWrapper 时走 alib6 的错误路径。
+     * @brief Deserialize an `AData` tree into a returned `T`, reporting failures through `ErrorWrapper` (alib6 shape). / 已解析数据树 -> 强类型配置 `T`（失败时返回默认值并经 `ErrorWrapper` 上报，alib6 形状）。
+     * @tparam T Target reflected configuration struct (must be explicitly specified; PMR-aware `T(allocator)` is used if constructible). / 目标配置结构体（若支持 `T(allocator)` 则注入内存资源）。
+     * @param doc Mutable parsed data tree. / 已解析的数据树。
+     * @param allocator PMR memory resource. / PMR 内存资源。
+     * @param ignore_missing Whether to ignore missing keys during validation. / 是否忽略缺失键。
+     * @param ew ErrorWrapper receiving formatted diagnostics on failure. / 失败时接收格式化诊断信息的 ErrorWrapper。
+     * @return Populated configuration `T` (or default-constructed on failure). / 填充后的配置对象（失败时返回默认值）。
+     * @note Coexists with the 3-argument overload; passing `ErrorWrapper` selects the alib6 error path. / 与三参旧重载并存：显式传入 `ErrorWrapper` 时走 alib6 的错误路径。
      */
     template<class T>
     [[nodiscard]] T load_config_from_adata(
@@ -203,7 +231,12 @@ namespace alib5::compact {
     }
 
     /**
-     * @brief 内存中的配置文本 -> 强类型配置 T（失败时返回默认值并上报）
+     * @brief Deserialize an `AData` tree into a returned `T`, reporting failures via `invoke_error`. / 已解析数据树 -> 强类型配置 `T`（失败时返回默认值并经 `invoke_error` 上报）。
+     * @tparam T Target reflected configuration struct (must be explicitly specified). / 目标配置结构体。
+     * @param doc Mutable parsed data tree. / 已解析的数据树。
+     * @param allocator PMR memory resource. / PMR 内存资源。
+     * @param ignore_missing Whether to ignore missing keys during validation. / 是否忽略缺失键。
+     * @return Populated configuration `T` (or default-constructed on failure). / 填充后的配置对象（失败时返回默认值）。
      */
     template<class T>
     [[nodiscard]] T load_config_from_adata(
@@ -218,8 +251,13 @@ namespace alib5::compact {
     }
 
     /**
-     * @brief 内存中的配置文本 -> 强类型配置 T（失败时返回默认值并上报）
-     * @note 必须显式指定 T，例如 `alib5::compact::load_config_from_memory<MyConfig>(text)`
+     * @brief Parse and validate in-memory configuration text into a returned `T`, reporting failures via `invoke_error`. / 内存中的配置文本 -> 强类型配置 `T`（失败时返回默认值并上报）。
+     * @tparam T Target reflected configuration struct (must be specified explicitly, e.g. `load_config_from_memory<MyConfig>(text)`). / 目标配置结构体（必须显式指定 `T`）。
+     * @tparam DataParser Data format policy (defaults to `data::JSON`). / 数据解析器（默认 JSON）。
+     * @param content Configuration text in memory. / 内存中的配置文本。
+     * @param allocator PMR memory resource. / PMR 内存资源。
+     * @param ignore_missing Whether to ignore missing keys during validation. / 是否忽略缺失键。
+     * @return Populated configuration `T` (or default-constructed on failure). / 填充后的配置对象（失败时返回默认值）。
      */
     template<class T, class DataParser = data::JSON>
     [[nodiscard]] T load_config_from_memory(
@@ -234,7 +272,14 @@ namespace alib5::compact {
     }
 
     /**
-     * @brief 内存中的配置文本 -> 强类型配置 T（失败时返回默认值并经 ErrorWrapper 上报，alib6 形状）
+     * @brief Parse and validate in-memory configuration text into a returned `T`, reporting failures via `ErrorWrapper` (alib6 shape). / 内存中的配置文本 -> 强类型配置 `T`（失败时返回默认值并经 `ErrorWrapper` 上报，alib6 形状）。
+     * @tparam T Target reflected configuration struct. / 目标配置结构体。
+     * @tparam DataParser Data format policy (defaults to `data::JSON`). / 数据解析器（默认 JSON）。
+     * @param content Configuration text in memory. / 内存中的配置文本。
+     * @param allocator PMR memory resource. / PMR 内存资源。
+     * @param ignore_missing Whether to ignore missing keys during validation. / 是否忽略缺失键。
+     * @param ew ErrorWrapper receiving formatted diagnostics on failure. / 接收诊断信息的 ErrorWrapper。
+     * @return Populated configuration `T` (or default-constructed on failure). / 填充后的配置对象（失败时返回默认值）。
      */
     template<class T, class DataParser = data::JSON>
     [[nodiscard]] T load_config_from_memory(
@@ -250,7 +295,13 @@ namespace alib5::compact {
     }
 
     /**
-     * @brief FileEntry -> 强类型配置 T（失败时返回默认值并上报）
+     * @brief Load and validate a configuration `FileEntry` into a returned `T`, reporting failures via `invoke_error`. / `FileEntry` -> 强类型配置 `T`（失败时返回默认值并上报）。
+     * @tparam T Target reflected configuration struct. / 目标配置结构体。
+     * @tparam DataParser Data format policy (defaults to `data::JSON`). / 数据解析器（默认 JSON）。
+     * @param entry File entry pointing to the configuration file. / 配置文件条目。
+     * @param allocator PMR memory resource. / PMR 内存资源。
+     * @param ignore_missing Whether to ignore missing keys during validation. / 是否忽略缺失键。
+     * @return Populated configuration `T` (or default-constructed on failure). / 填充后的配置对象（失败时返回默认值）。
      */
     template<class T, class DataParser = data::JSON>
     [[nodiscard]] T load_config_from_entry(
@@ -265,7 +316,14 @@ namespace alib5::compact {
     }
 
     /**
-     * @brief FileEntry -> 强类型配置 T（失败时返回默认值并经 ErrorWrapper 上报，alib6 形状）
+     * @brief Load and validate a configuration `FileEntry` into a returned `T`, reporting failures via `ErrorWrapper` (alib6 shape). / `FileEntry` -> 强类型配置 `T`（失败时返回默认值并经 `ErrorWrapper` 上报，alib6 形状）。
+     * @tparam T Target reflected configuration struct. / 目标配置结构体。
+     * @tparam DataParser Data format policy (defaults to `data::JSON`). / 数据解析器（默认 JSON）。
+     * @param entry File entry pointing to the configuration file. / 配置文件条目。
+     * @param allocator PMR memory resource. / PMR 内存资源。
+     * @param ignore_missing Whether to ignore missing keys during validation. / 是否忽略缺失键。
+     * @param ew ErrorWrapper receiving formatted diagnostics on failure. / 接收诊断信息的 ErrorWrapper。
+     * @return Populated configuration `T` (or default-constructed on failure). / 填充后的配置对象（失败时返回默认值）。
      */
     template<class T, class DataParser = data::JSON>
     [[nodiscard]] T load_config_from_entry(
@@ -281,8 +339,13 @@ namespace alib5::compact {
     }
 
     /**
-     * @brief 配置文件路径 -> 强类型配置 T（失败时返回默认值并上报）
-     * @note 必须显式指定 T，例如 `alib5::compact::load_config_from_file<MyConfig>("config.json")`
+     * @brief Load and validate a configuration file at @p path into a returned `T`, reporting failures via `invoke_error`. / 配置文件路径 -> 强类型配置 `T`（失败时返回默认值并上报）。
+     * @tparam T Target reflected configuration struct (must be explicitly specified, e.g. `load_config_from_file<MyConfig>("config.json")`). / 目标配置结构体（必须显式指定 `T`）。
+     * @tparam DataParser Data format policy (defaults to `data::JSON`). / 数据解析器（默认 JSON）。
+     * @param path Path to the configuration file. / 配置文件路径。
+     * @param allocator PMR memory resource. / PMR 内存资源。
+     * @param ignore_missing Whether to ignore missing keys during validation. / 是否忽略缺失键。
+     * @return Populated configuration `T` (or default-constructed on failure). / 填充后的配置对象（失败时返回默认值）。
      */
     template<class T, class DataParser = data::JSON>
     [[nodiscard]] T load_config_from_file(
@@ -297,7 +360,14 @@ namespace alib5::compact {
     }
 
     /**
-     * @brief 配置文件路径 -> 强类型配置 T（失败时返回默认值并经 ErrorWrapper 上报，alib6 形状）
+     * @brief Load and validate a configuration file at @p path into a returned `T`, reporting failures via `ErrorWrapper` (alib6 shape). / 配置文件路径 -> 强类型配置 `T`（失败时返回默认值并经 `ErrorWrapper` 上报，alib6 形状）。
+     * @tparam T Target reflected configuration struct. / 目标配置结构体。
+     * @tparam DataParser Data format policy (defaults to `data::JSON`). / 数据解析器（默认 JSON）。
+     * @param path Path to the configuration file. / 配置文件路径。
+     * @param allocator PMR memory resource. / PMR 内存资源。
+     * @param ignore_missing Whether to ignore missing keys during validation. / 是否忽略缺失键。
+     * @param ew ErrorWrapper receiving formatted diagnostics on failure. / 接收诊断信息的 ErrorWrapper。
+     * @return Populated configuration `T` (or default-constructed on failure). / 填充后的配置对象（失败时返回默认值）。
      */
     template<class T, class DataParser = data::JSON>
     [[nodiscard]] T load_config_from_file(

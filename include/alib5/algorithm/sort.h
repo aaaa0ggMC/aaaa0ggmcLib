@@ -1,7 +1,7 @@
 /**
  * @file sort.h
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 常见排序算法, std::less 为递增序列
+ * @brief Aggregate header for random-access sorting algorithms (ascending order with `std::less` by default). / 常见随机访问排序算法聚合头（`std::less` 为递增序列）。
  * @version 5.0
  * @date 2026-07-15
  * 

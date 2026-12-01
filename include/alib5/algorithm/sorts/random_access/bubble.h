@@ -1,7 +1,7 @@
 /**
- * @file bubble.inl
+ * @file bubble.h
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 冒泡排序
+ * @brief Bubble sort over random-access iterators. / 随机访问迭代器冒泡排序实现。
  * @version 5.0
  * @date 2026-07-15
  * 
@@ -14,7 +14,16 @@
 
 namespace alib5::algo::sort{
     /**
-     * @brief [R] Basic bubble sort. Time complexity O(n^2). Tier: E
+     * @brief [R] Basic bubble sort with early-exit `swapped` flag. Time complexity `O(n^2)`. Tier: E. / 基础冒泡排序（带 `swapped` 提前退出优化），时间复杂度 `O(n^2)`。
+     *
+     * @tparam IterType Random-access iterator type. / 随机访问迭代器类型。
+     * @tparam CompareFn Comparator functor type satisfying `IsCompareFn`. / 满足 `IsCompareFn` 的比较器类型。
+     * @tparam InjectFn Swap-notification hook type satisfying `IsInjectFn`. / 满足 `IsInjectFn` 的交换注入回调类型。
+     * @param i_begin Start of the range to sort. / 待排序区间起始迭代器。
+     * @param i_end End of the range to sort. / 待排序区间结束迭代器。
+     * @param i_compare Binary strict-weak-order comparator. / 二元比较函数。
+     * @param reverse Sort in descending order if true. / 若为 true 则按逆序排序。
+     * @param i_inject Optional hook invoked with swapped indices `(i, i + 1)`. / 可选交换回调，传入 `(i, i + 1)`。
      * 
      * @par Algorithm Rules / 算法规律记录
      * @code

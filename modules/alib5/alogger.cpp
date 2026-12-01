@@ -1,3 +1,7 @@
+/**
+ * @file alogger.cpp
+ * @brief Logger async/sync pipeline, rate limiter, binary/stacktrace formatters implementation. / Logger 异步/同步日志管线、限流器、二进制与栈回溯格式化实现。
+ */
 #include <alib5/alogger.h>
 #include <climits>
 #include <stacktrace>
@@ -179,67 +183,89 @@ void Logger::consumer_func(){
     while(true){
         {
             std::unique_lock<std::mutex> lock(msg_lock);
-            cv.wait(lock, [this]{
-                return !messages.empty() || !logger_not_on_destroying;
-            });
-            if(!logger_not_on_destroying && messages.empty()){
+            if(messages.empty() && logger_not_on_destroying.load(std::memory_order_acquire)){
+                ++waiting_consumers;
+                cv.wait(lock, [this]{
+                    return !messages.empty() || !logger_not_on_destroying.load(std::memory_order_acquire);
+                });
+                --waiting_consumers;
+            }
+            if(!logger_not_on_destroying.load(std::memory_order_acquire) && messages.empty()){
                 return; 
             }
             
             // 批量拉取数据
             size_t fetch_size = std::min((size_t)config.fetch_message_count_max, messages.size());
-            target.clear();
             for(size_t i = 0; i < fetch_size; ++i){
                 target.push_back(std::move(messages.front()));
                 messages.pop_front();
             }
             message_size.fetch_sub(fetch_size, std::memory_order::relaxed);
 
-            if(config.consumer_count > 1 && !messages.empty()){
+            if(config.consumer_count > 1 && waiting_consumers > 0 && !messages.empty()){
                 cv.notify_one();
             }
         }
         
-        // 在锁外无阻塞输出数据
+        // 在锁外无阻塞输出并释放上一批字符串内存，避免把 PMR deallocate 锁争用拖进 msg_lock 临界区
         write_messages(std::span(target));
+        target.clear();
     }
 }
 
 void Logger::write_messages(std::span<LogMsg> msgs,bool autoflush){
-    if(!filters.empty()){
-        for(auto & msg : msgs){
-            if(!msg.m_nice_one)continue;
-            for(size_t  i = 0;i < filters.size();++i){
-                auto filter = filters[i];
-                if(!filter->enabled)continue;
-                msg.m_nice_one = filter->filter(msg);
-                if(!msg.m_nice_one)break;
+    if(has_filters.load(std::memory_order_acquire)){
+        static thread_local std::vector<std::shared_ptr<LogFilter>> tl_filters;
+        tl_filters.clear();
+        {
+            std::lock_guard<std::mutex> lock(mod_lock);
+            tl_filters.assign(filters.begin(), filters.end());
+        }
+        if(!tl_filters.empty()){
+            for(auto & msg : msgs){
+                if(!msg.m_nice_one)continue;
+                for(auto & filter : tl_filters){
+                    if(!filter->enabled)continue;
+                    msg.m_nice_one = filter->filter(msg);
+                    if(!msg.m_nice_one)break;
+                }
             }
+            tl_filters.clear();
         }
     }
+
+    static thread_local std::vector<std::shared_ptr<LogTarget>> tl_targets;
+    tl_targets.clear();
+    {
+        std::lock_guard<std::mutex> lock(mod_lock);
+        tl_targets.assign(targets.begin(), targets.end());
+    }
+
     for(size_t i = 0;i < msgs.size();++i){
         auto& t = msgs[i];
         if(!t.m_nice_one)continue;
         
         t.build_on_consumer();
-        for(size_t j = 0;j < targets.size();++j){
-            auto target = targets[j];
+        for(auto & target : tl_targets){
             if(!target->enabled)continue;
             target->write(t);
         }
     }
     if(autoflush){
-        flush_targets();
+        for(auto & target : tl_targets){
+            if(!target->enabled)continue;
+            target->flush();
+        }
     }
+    tl_targets.clear();
 }
 
 size_t Logger::fetch_messages(std::vector<LogMsg> & target){
-    static LogMsgConfig default_fetch_cfg;
-    // 一次性拿完
-    size_t i = 0;
-    size_t fetch_size;
-    // 对target进行扩容
-    target.resize(config.fetch_message_count_max);
+    size_t fetch_size = 0;
+    target.clear();
+    if(target.capacity() < config.fetch_message_count_max){
+        target.reserve(config.fetch_message_count_max);
+    }
     {
         std::lock_guard<std::mutex> lock(msg_lock);
 
@@ -247,13 +273,11 @@ size_t Logger::fetch_messages(std::vector<LogMsg> & target){
         if(!cur_size){
             return 0;
         }
-        fetch_size = config.fetch_message_count_max<cur_size?
-                                config.fetch_message_count_max:cur_size;
-        for(;i < fetch_size;++i){
+        fetch_size = config.fetch_message_count_max < cur_size ?
+                     config.fetch_message_count_max : cur_size;
+        for(size_t i = 0; i < fetch_size; ++i){
             /// @NOTE 加message请往后面加
-            auto & msg = messages.front();
-            // 调用move构造从而降低调用
-            target[i] = std::move(msg);
+            target.push_back(std::move(messages.front()));
             messages.pop_front();
         }
         message_size.fetch_sub(fetch_size,std::memory_order::relaxed);
@@ -262,17 +286,16 @@ size_t Logger::fetch_messages(std::vector<LogMsg> & target){
 }
 
 Logger::Logger(const LoggerConfig & cfg)
-:msg_buf()
+:config(cfg)
+,header_pool()
+,msg_buf()
 ,msg_alloc(&msg_buf)
-,messages(msg_alloc)
 ,msg_str_buf()
 ,msg_str_alloc(&msg_str_buf)
-,cv()
-,config(cfg)
 ,tag_buf()
 ,tag_alloc(&tag_buf)
-,header_pool(){
-    logger_not_on_destroying = true;
+,messages(msg_alloc){
+    logger_not_on_destroying.store(true, std::memory_order_relaxed);
     back_pressure_threshold = cfg.back_pressure_multiply * 
                 cfg.fetch_message_count_max * cfg.consumer_count;
     clock_gettime(time_clock_source,&start_time);
@@ -280,8 +303,12 @@ Logger::Logger(const LoggerConfig & cfg)
 }
 
 Logger::~Logger(){
-    logger_not_on_destroying = false;
+    {
+        std::lock_guard<std::mutex> lock(msg_lock);
+        logger_not_on_destroying.store(false, std::memory_order_release);
+    }
     cv.notify_all();
+    consumers.clear();
     flush();
 }
 
@@ -298,21 +325,22 @@ void Logger::flush(){
 }
 
 bool Logger::push_message_pmr(int level,std::string_view head,std::pmr::string & body,const LogMsgConfig & cfg,std::pmr::vector<LogCustomTag> * tags){
-    // pre filter
-    for(auto & filter : filters){
-        if(!filter->enabled)continue;
-        if(!filter->pre_filter(level,body,cfg))return false;
+    // pre filter：轻量只读谓词直接在锁内判定，消除逐条日志 shared_ptr 引用计数乒乓
+    if(has_filters.load(std::memory_order_acquire)){
+        std::lock_guard<std::mutex> lock(mod_lock);
+        for(const auto & filter : filters){
+            if(!filter->enabled)continue;
+            if(!filter->pre_filter(level,body,cfg))return false;
+        }
     }
-    LogMsg msg(msg_alloc,tag_alloc,cfg);
+    // 直接移动构造 LogMsg（StreamedContext::cache_str 已绑定 &msg_str_buf，实现零拷贝 O(1) 移动）
+    LogMsg msg(head, level, std::move(body), cfg, tags, tag_alloc);
     size_t msg_sz = 0;
 
-    msg.header = head;
-    msg.level = level;
-    msg.body = std::move(body);
-    if(tags)msg.tags = std::move(*tags);
     msg.build_on_producer(start_time);
    
     if(config.consumer_count){ // 异步模式
+        bool need_notify = false;
         {
             std::lock_guard<std::mutex> lock(msg_lock);
             messages.emplace_back(std::move(msg));
@@ -324,8 +352,9 @@ bool Logger::push_message_pmr(int level,std::string_view head,std::pmr::string &
                 message_size.store(messages.size());
                 msg_sz = messages.size();
             }
+            need_notify = (waiting_consumers > 0);
         }
-        cv.notify_one(); 
+        if(need_notify)cv.notify_one(); 
 
         bool should_digest = (config.enable_back_pressure && (msg_sz >= back_pressure_threshold));
         // 没有线程就别吃了

@@ -70,6 +70,17 @@ target("gtest5", function()
     add_deps("aaaa0ggmcLib")
 end)
 
+target("bench5", function()
+    set_kind("binary")
+    set_languages("c++26")
+    add_cxxflags("-freflection", {force = true})
+    add_syslinks("stdc++exp")
+
+    add_defines("ALIB5_ENABLE_REFLECTION", "GLM_ENABLE_EXPERIMENTAL")
+    add_files("benchmarks/alib5/**.cpp")
+    add_deps("aaaa0ggmcLib")
+end)
+
 target("bench6", function()
     set_kind("binary")
     set_languages("c++26")

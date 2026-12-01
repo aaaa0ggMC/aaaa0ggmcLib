@@ -1,8 +1,8 @@
 /**
  * @file bstd.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 为std增加一部分功能，比如透明哈希 (better std)
- * @version 5.0
+ * @brief Standard library extensions including transparent string hash/equality (better std) / 标准库增强：透明字符串哈希与比较器
+ * @version 6.0
  * @date 2026-08-26
  * 
  * @copyright Copyright (c) 2026

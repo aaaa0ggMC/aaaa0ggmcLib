@@ -105,3 +105,17 @@ TEST(CoTest, CombineTasks) {
     EXPECT_EQ(out1.size(), 2);
     EXPECT_EQ(out2.size(), 2);
 }
+
+TEST(CoTest, RepetitiveWorkWaitCompletesCleanly) {
+    std::atomic<int> ticks{0};
+    alib6::co::RepetitiveWork rw([&ticks] {
+        ticks.fetch_add(1, std::memory_order_relaxed);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    });
+    while (ticks.load(std::memory_order_relaxed) < 2) {
+        std::this_thread::yield();
+    }
+    rw.cancel();
+    rw.wait();
+    EXPECT_TRUE(rw.until());
+}

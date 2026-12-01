@@ -3,7 +3,7 @@
  * @brief LogMsg structure carrying one log entry through the pipeline. / 消息的基础架构
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
  * @version 0.1
- * @date 2026/06/20
+ * @date 2026/12/01
  *
  * @copyright Copyright(c)2025 aaaa0ggmc
  *
@@ -55,6 +55,24 @@ namespace alib5{
          */
         LogMsg(const std::pmr::polymorphic_allocator<char> &__a,const std::pmr::polymorphic_allocator<LogCustomTag> & __tg,const LogMsgConfig & c);
         /**
+         * @brief Direct move-constructor avoiding default-construction + move-assignment on hot paths.
+         */
+        inline LogMsg(
+            std::string_view head,
+            int lvl,
+            std::pmr::string&& b,
+            const LogMsgConfig& c,
+            std::pmr::vector<LogCustomTag>* t,
+            const std::pmr::polymorphic_allocator<LogCustomTag>& tag_alloc
+        )
+        : m_nice_one(true)
+        , generated(false)
+        , header(head)
+        , body(std::move(b))
+        , cfg(c)
+        , level(lvl)
+        , tags(t && !t->empty() ? std::move(*t) : std::pmr::vector<LogCustomTag>(tag_alloc)) {}
+        /**
          * @brief Constructs an empty placeholder message.
          * @par Original Comment:
          * 构造空的数据，用于占位
@@ -101,13 +119,20 @@ namespace alib5{
             return *this;
         }
         /**
-         * @brief Move constructor.
+         * @brief Move constructor preserving allocator affinity.
          * @par Original Comment:
          *  移动构造
          */
-        inline LogMsg(LogMsg&& msg){
-            move_msg(std::forward<LogMsg>(msg));
-        }
+        inline LogMsg(LogMsg&& msg) noexcept
+        :m_nice_one(msg.m_nice_one)
+        ,generated(msg.generated)
+        ,header(msg.header)
+        ,body(std::move(msg.body))
+        ,cfg(msg.cfg)
+        ,level(msg.level)
+        ,thread_id(msg.thread_id)
+        ,timestamp(msg.timestamp)
+        ,tags(std::move(msg.tags)){}
         /**
          * @brief Debug helper: clears the generated flag.
          * @par Original Comment:

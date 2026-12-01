@@ -1,7 +1,7 @@
 /**
  * @file prefab.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief alib6.log.prefab 预制日志系统实现
+ * @brief Implementation of prefabricated default Logger (`alogger`) and global `aout` proxy / 预制日志系统实现 (alib6.log.prefab)
  * @version 6.0
  * @date 2026-08-26
  * 

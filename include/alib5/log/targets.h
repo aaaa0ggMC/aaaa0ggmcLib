@@ -3,7 +3,7 @@
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
  * @brief Built-in log output sinks: console, single file and multi-file rotation. / 内置的输出对象，目前支持控制台输出，文件输出，以及多文件输出
  * @version 0.1
- * @date 2026/10/26
+ * @date 2026/12/01
  * 
  * @copyright Copyright(c)2025 aaaa0ggmc
  * 
@@ -13,6 +13,7 @@
 #define ALOG_PREFAB_TARGETS
 #include <alib5/log/kernel.h>
 #include <alib5/adebug.h>
+#include <charconv>
 #include <functional>
 #include <future>
 #include <stdio.h>
@@ -106,7 +107,10 @@ namespace alib5{
             ColorSchemaFn level_color_schema {default_level_color_schema};
         }; 
 
-        /// @brief 预制菜里的控制台输出
+        /**
+         * @brief Built-in console output target supporting ANSI color schemas and custom `FILE*` streams. / 控制台输出目标：支持基于 TTY 检测的 ANSI 彩色方案与自定义 `FILE*` 流。
+         * @note Thread-safety / 线程安全: Serializes writes and flushes across all `Console` instances using `console_lock`.
+         */
         struct ALIB5_API Console : public LogTarget{
             /// @brief 全局锁，防止输出错乱
             static std::mutex console_lock;
@@ -140,11 +144,15 @@ namespace alib5{
                 }
             }
         };
-        /// @brief 单文件固定输出
+        /**
+         * @brief Single-file append-only log target. / 单文件追加写入日志目标。
+         * @note Thread-safety / 线程安全: All file operations (`open_file`, `write`, `flush`, `close`) are guarded by `file_mutex`.
+         */
         struct ALIB5_API File : public LogTarget{
-            FILE* file {nullptr};
-            std::string currently_open;
-            bool need_close {true};
+            FILE* file {nullptr};          ///< Underlying C file handle (may be null if open failed or closed). / 底层 C 文件句柄。
+            std::string currently_open;    ///< Path passed to the last `open_file()` call. / 当前打开的文件路径。
+            bool need_close {true};        ///< Whether destructor/close owns and closes `file`. / 是否由本对象负责关闭文件句柄。
+            mutable std::mutex file_mutex; ///< Mutex guarding all file handle access. / 保护文件句柄的互斥锁。
 
             /**
              * @brief Open (or reopen) the target file for appending.
@@ -155,6 +163,7 @@ namespace alib5{
              * 不再解引用空指针。
              */
             inline void open_file(std::string_view fp){
+                std::lock_guard<std::mutex> lock(file_mutex);
                 if(file){
                     if(need_close)fclose(file);
                     file = nullptr;
@@ -173,17 +182,25 @@ namespace alib5{
                 need_close = false;
             }
 
+            ~File() override {
+                flush();
+                close();
+            }
+
             inline void write(LogMsg & msg) override{
-                if(!file)return;
                 auto p = msg.gen_composed();
+                std::lock_guard<std::mutex> lock(file_mutex);
+                if(!file)return;
                 fwrite(p.data(),sizeof(decltype(p)::value_type),p.size(),file);
             }
 
             inline void flush() override{
+                std::lock_guard<std::mutex> lock(file_mutex);
                 if(file)fflush(file);
             }
 
             inline void close() override{
+                std::lock_guard<std::mutex> lock(file_mutex);
                 if(need_close && file){
                     fclose(file);
                     file = nullptr;
@@ -218,7 +235,10 @@ namespace alib5{
             }
         };
 
-        /// @brief 轮转文件
+        /**
+         * @brief Size- and time-based rotating file log target. / 支持按写入字节数与时间间隔轮转的文件日志目标。
+         * @note Thread-safety / 线程安全: All file open/rotate/write/flush/close operations are guarded by `file_mutex`.
+         */
         struct ALIB5_API RotateFile : public LogTarget{
         private:
             FILE * f {nullptr};
@@ -228,6 +248,15 @@ namespace alib5{
             std::string current_fp_delayed;
             RotateFileConfig config;
             timespec last_expire {-1,-1};
+            mutable std::mutex file_mutex;
+
+            inline void close_unlocked(){
+                if(f){
+                    fclose(f);
+                    bytes_written = 0;
+                    f = nullptr;
+                }
+            }
 
             inline bool expires(){
                 timespec tm;
@@ -265,6 +294,7 @@ namespace alib5{
             }
 
             inline void flush() override{
+                std::lock_guard<std::mutex> lock(file_mutex);
                 if(f)fflush(f);
             }
 
@@ -279,7 +309,7 @@ namespace alib5{
              */
             inline void try_open(){
                 if(f && !expires())return;
-                close();
+                close_unlocked();
                 noneed_update = false;
                 f = fopen(get_current_filepath().data(),"a");
                 // 重置写入量
@@ -296,24 +326,28 @@ namespace alib5{
             }
 
             inline void close() override{
-                if(f){
-                    fclose(f);
-                    bytes_written = 0;
-                    f = nullptr;
-                }
+                std::lock_guard<std::mutex> lock(file_mutex);
+                close_unlocked();
             }
 
             inline void write(LogMsg & msg) override{
+                auto p = msg.gen_composed();
+                std::lock_guard<std::mutex> lock(file_mutex);
                 try_open();
                 if(f){
-                    auto p = msg.gen_composed();
                     bytes_written += fwrite(p.data(),sizeof(decltype(p)::value_type),p.size(),f);
                 }
             }
 
             inline RotateFile(RotateFileConfig cfg = RotateFileConfig()){
                 config = cfg;
+                std::lock_guard<std::mutex> lock(file_mutex);
                 try_open();
+            }
+
+            ~RotateFile() override {
+                flush();
+                close();
             }
 
         };
@@ -445,10 +479,9 @@ namespace alib5::lot{
             uint8_t bg = (payload >> 8) & 0xFF;
             if(bg){
                 if(!first)buf.push_back(';');
-                // 转换数字为字符串追加
                 char bg_buf[4];
-                int n = snprintf(bg_buf, sizeof(bg_buf), "%d", bg);
-                buf.append(bg_buf, n);
+                auto res = std::to_chars(bg_buf, bg_buf + sizeof(bg_buf), bg);
+                buf.append(bg_buf, static_cast<size_t>(res.ptr - bg_buf));
                 first = false;
             }
 
@@ -457,8 +490,8 @@ namespace alib5::lot{
             if(fg){
                 if(!first) buf.push_back(';');
                 char fg_buf[4];
-                int n = snprintf(fg_buf, sizeof(fg_buf), "%d", fg);
-                buf.append(fg_buf, n);
+                auto res = std::to_chars(fg_buf, fg_buf + sizeof(fg_buf), fg);
+                buf.append(fg_buf, static_cast<size_t>(res.ptr - fg_buf));
             }
             buf.push_back('m');
         };
@@ -492,8 +525,9 @@ namespace alib5::lot{
                 s_buffer.append("[");
                 if (cfg.time_color_schema) s_buffer.append(cfg.time_color_schema(msg));
                 char t_buf[32];
-                int n = snprintf(t_buf, sizeof(t_buf), "%.2lfms", msg.timestamp);
-                s_buffer.append(t_buf, n);
+                auto res = std::to_chars(t_buf, t_buf + sizeof(t_buf), msg.timestamp, std::chars_format::fixed, 2);
+                s_buffer.append(t_buf, static_cast<size_t>(res.ptr - t_buf));
+                s_buffer.append("ms");
                 if (cfg.time_color_schema) s_buffer.append("\e[0m");
                 s_buffer.append("]");
             }
@@ -501,9 +535,10 @@ namespace alib5::lot{
             if (msg.cfg.gen_thread_id) {
                 s_buffer.append("[");
                 if (cfg.thread_id_color_schema) s_buffer.append(cfg.thread_id_color_schema(msg));
+                s_buffer.append("TID");
                 char tid_buf[32];
-                int n = snprintf(tid_buf, sizeof(tid_buf), "TID%lu", msg.thread_id);
-                s_buffer.append(tid_buf, n);
+                auto res = std::to_chars(tid_buf, tid_buf + sizeof(tid_buf), msg.thread_id);
+                s_buffer.append(tid_buf, static_cast<size_t>(res.ptr - tid_buf));
                 if (cfg.thread_id_color_schema) s_buffer.append("\e[0m");
                 s_buffer.append("]");
             }

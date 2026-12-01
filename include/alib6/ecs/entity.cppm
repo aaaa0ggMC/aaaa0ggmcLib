@@ -1,7 +1,7 @@
 /**
  * @file entity.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief ECS 实体核心定义 (轻量数值类型，包含 id 与版本计数，全特化哈希与格式化支持)
+ * @brief Generational ECS Entity handle (id + version) with std::hash and std::formatter specializations / ECS 实体核心定义 (alib6.ecs:entity)
  * @version 6.0
  * @date 2026-08-26
  * 

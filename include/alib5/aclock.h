@@ -2,7 +2,7 @@
  * @file aclock.h
  * @brief Clock library providing practical timing class wrappers. / 时钟库，提供实用计时类包装
  * @author aaaa0ggmc
- * @date 2026/06/10
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -179,7 +179,35 @@ namespace alib5 {
          * @brief Constructor for the RateLimiter class.
          * @param fps The desired frame rate (Frames Per Second).
          */
-        inline RateLimiter(double fps);
+        explicit inline RateLimiter(double fps);
+
+        inline RateLimiter(const RateLimiter& other)
+            : clk(other.clk), trig(other.trig), desire_fps(other.desire_fps) {
+            trig.set_clock(clk);
+        }
+
+        inline RateLimiter(RateLimiter&& other) noexcept
+            : clk(other.clk), trig(other.trig), desire_fps(other.desire_fps) {
+            trig.set_clock(clk);
+        }
+
+        inline RateLimiter& operator=(const RateLimiter& other) {
+            if (this == &other) return *this;
+            clk = other.clk;
+            trig = other.trig;
+            desire_fps = other.desire_fps;
+            trig.set_clock(clk);
+            return *this;
+        }
+
+        inline RateLimiter& operator=(RateLimiter&& other) noexcept {
+            if (this == &other) return *this;
+            clk = other.clk;
+            trig = other.trig;
+            desire_fps = other.desire_fps;
+            trig.set_clock(clk);
+            return *this;
+        }
 
         /**
          * @brief Blocks the current thread until the next frame's time arrives.
@@ -431,7 +459,7 @@ namespace alib5 {
 
     // RateLimiter Implementation
     inline RateLimiter::RateLimiter(double fps) 
-        : clk(true), trig(clk, 1000.0 / fps), desire_fps(fps) {}
+        : clk(true), trig(clk, fps > 0 ? 1000.0 / fps : -1.0), desire_fps(fps) {}
 
     inline void RateLimiter::wait() {
         if (desire_fps <= 0) return;
@@ -478,7 +506,7 @@ namespace alib5 {
 
     inline void RateLimiter::reset(double fps) {
         desire_fps = fps;
-        trig.duration = 1000.0 / fps;
+        trig.duration = fps > 0 ? 1000.0 / fps : -1.0;
         clk.reset();
         trig.reset();
     }
@@ -488,14 +516,14 @@ namespace alib5 {
         : time(nanos) {}
 
     inline Timer::Timer(double milliseconds)
-        : time(std::chrono::nanoseconds(static_cast<size_t>(milliseconds * 1'000'000))) {}
+        : time(std::chrono::nanoseconds(milliseconds > 0.0 ? static_cast<long long>(milliseconds * 1'000'000.0) : 0LL)) {}
 
     inline void Timer::set(std::chrono::nanoseconds nanos) {
         time = nanos;
     }
 
     inline void Timer::set(double milli) {
-        time = std::chrono::nanoseconds(static_cast<size_t>(milli * 1'000'000));
+        time = std::chrono::nanoseconds(milli > 0.0 ? static_cast<long long>(milli * 1'000'000.0) : 0LL);
     }
 
     inline auto Timer::get() const -> std::chrono::nanoseconds {
@@ -553,7 +581,7 @@ namespace alib5 {
     }
 
     std::generator<int> inline nap(double millisecs) {
-        auto t = std::chrono::nanoseconds(static_cast<size_t>(millisecs * 1'000'000));
+        auto t = std::chrono::nanoseconds(millisecs > 0.0 ? static_cast<long long>(millisecs * 1'000'000.0) : 0LL);
         while (true) {
             std::this_thread::sleep_for(t);
             co_yield 0;

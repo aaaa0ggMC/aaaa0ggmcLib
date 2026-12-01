@@ -1,7 +1,7 @@
 /**
  * @file io.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 文件条目加载与目录树形遍历实现
+ * @brief Implementation of FileEntry metadata probing, lazy child scanning, and BFS directory traversal / 文件条目加载与目录树形遍历实现 (alib6.core)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -21,6 +21,24 @@ namespace pmr = std::pmr;
 
 namespace alib6::io {
 
+    namespace {
+        [[nodiscard]] constexpr FileEntry::Type map_fs_type(std::filesystem::file_type ft) noexcept {
+            using enum std::filesystem::file_type;
+            switch (ft) {
+                case none:      return FileEntry::Type::none;
+                case not_found: return FileEntry::Type::not_found;
+                case regular:   return FileEntry::Type::regular;
+                case directory: return FileEntry::Type::directory;
+                case symlink:   return FileEntry::Type::symlink;
+                case block:     return FileEntry::Type::block;
+                case character: return FileEntry::Type::character;
+                case fifo:      return FileEntry::Type::fifo;
+                case socket:    return FileEntry::Type::socket;
+                default:        return FileEntry::Type::unknown;
+            }
+        }
+    } // namespace
+
     const FileEntry& FileEntry::gen_invalid() {
         static const FileEntry invalid_node;
         return invalid_node;
@@ -37,6 +55,7 @@ namespace alib6::io {
     }
 
     void TraverseConfig::build() noexcept {
+        std::fill(std::begin(allow), std::end(allow), false);
         for (auto val : keep) {
             int idx = static_cast<int>(val) + 1;
             if (idx >= 0 && idx < 16) {
@@ -46,7 +65,8 @@ namespace alib6::io {
     }
 
     std::string_view TraverseData::try_get_relative(const FileEntry& entry) const noexcept {
-        if (entry.path.size() >= root_absolute.size()) {
+        if (entry.path.size() >= root_absolute.size() &&
+            std::string_view(entry.path).starts_with(root_absolute)) {
             return std::string_view(entry.path).substr(root_absolute.size());
         }
         return entry.path;
@@ -65,7 +85,15 @@ namespace alib6::io {
         if (root.is_relative()) {
             root = std::filesystem::current_path(ec) / root;
         }
-        ret.root_absolute = pmr::string(root.string(), mem);
+        {
+            const auto& native_str = root.native();
+            if constexpr (std::is_same_v<std::filesystem::path::value_type, char>) {
+                ret.root_absolute.assign(native_str);
+            } else {
+                auto s = root.string();
+                ret.root_absolute.assign(s);
+            }
+        }
 
         if (ret.root_absolute.empty()) {
             err.report("traverse_files: cannot locate root directory for '{}'", file_path);
@@ -84,48 +112,60 @@ namespace alib6::io {
         }
 
         int current_depth = 0;
-        std::deque<std::filesystem::path> current_layer;
-        std::deque<std::filesystem::path> next_layer;
-        current_layer.emplace_back(root);
+        pmr::deque<pmr::string> current_layer(mem);
+        pmr::deque<pmr::string> next_layer(mem);
+        current_layer.emplace_back(ret.root_absolute);
 
         while (!current_layer.empty() && (current_depth < cfg.depth || cfg.depth < 0)) {
             for (const auto& p : current_layer) {
-                std::filesystem::directory_iterator direc(p, std::filesystem::directory_options::skip_permission_denied, ec);
+                std::filesystem::directory_iterator direc(
+                    std::filesystem::path(p.c_str()),
+                    std::filesystem::directory_options::skip_permission_denied,
+                    ec
+                );
                 if (ec) {
-                    err.report("traverse_files: permission denied or error accessing '{}'", p.string());
+                    err.report("traverse_files: permission denied or error accessing '{}'", p);
                     continue;
                 }
 
                 for (const auto& sub : direc) {
                     FileEntry entry(mem);
-                    entry.type = static_cast<FileEntry::Type>(sub.status(ec).type());
-                    entry.path = pmr::string(sub.path().string(), mem);
+                    auto sym_st = sub.symlink_status(ec);
+                    entry.type = map_fs_type(sym_st.type());
+                    {
+                        const auto& sub_native = sub.path().native();
+                        if constexpr (std::is_same_v<std::filesystem::path::value_type, char>) {
+                            entry.path.assign(sub_native);
+                        } else {
+                            auto s = sub.path().string();
+                            entry.path.assign(s);
+                        }
+                    }
                     entry.last_write = sub.last_write_time(ec);
 
                     if (entry.path.empty()) continue;
 
-                    bool keep_entry = true;
-                    if (sub.is_directory(ec)) {
-                        if (entry.path.back() != '/' && entry.path.back() != '\\') {
-                            entry.path.push_back(path_sep);
-                        }
-                        if (current_depth + 1 != cfg.depth) {
-                            next_layer.push_back(sub.path());
+                    const bool is_dir = (entry.type == FileEntry::Type::directory);
+                    if (is_dir && entry.path.back() != '/' && entry.path.back() != '\\') {
+                        entry.path.push_back(path_sep);
+                    }
+
+                    std::string_view rel = ret.try_get_relative(entry);
+                    bool ignored = false;
+                    for (const auto& fn : cfg.ignore) {
+                        if (fn && fn(rel)) {
+                            ignored = true;
+                            break;
                         }
                     }
 
-                    int type_idx = static_cast<int>(entry.type) + 1;
-                    if (type_idx >= 0 && type_idx < 16 && cfg.allow[type_idx]) {
-                        std::string_view rel = ret.try_get_relative(entry);
-                        for (const auto& fn : cfg.ignore) {
-                            if (fn && fn(rel)) {
-                                keep_entry = false;
-                                break;
-                            }
-                        }
-                    } else {
-                        keep_entry = false;
+                    // 仅对未被 ignore 且非符号链接的真实目录向下递归，避免符号链接环路或扫描被忽略目录
+                    if (is_dir && !ignored && (cfg.depth < 0 || current_depth + 1 < cfg.depth)) {
+                        next_layer.emplace_back(entry.path);
                     }
+
+                    int type_idx = static_cast<int>(entry.type) + 1;
+                    bool keep_entry = !ignored && (type_idx >= 0 && type_idx < 16 && cfg.allow[type_idx]);
 
                     if (keep_entry) {
                         ret.targets_absolute.emplace_back(std::move(entry));
@@ -160,7 +200,7 @@ namespace alib6::io {
             return entry;
         }
 
-        if (std::filesystem::is_directory(path, ec)) {
+        if (s.type() == std::filesystem::file_type::directory) {
             char ch = entry.path.empty() ? '\0' : entry.path.back();
             if (ch != '\\' && ch != '/') {
                 entry.path.push_back(path_sep);
@@ -168,7 +208,7 @@ namespace alib6::io {
         }
 
         entry.last_write = std::filesystem::last_write_time(path, ec);
-        entry.type = static_cast<FileEntry::Type>(s.type());
+        entry.type = map_fs_type(s.type());
         return entry;
     }
 
@@ -186,18 +226,29 @@ namespace alib6::io {
             Type::socket, Type::unknown
         };
 
-        auto data = traverse_files(path, cfg, subs.get_allocator().resource());
+        auto* mem = subs.get_allocator().resource();
+        Error local_err(mem);
+        auto data = traverse_files(path, cfg, mem, local_err);
         for (auto& entry : data.targets_absolute) {
-            pmr::string key(data.try_get_relative(entry), subs.get_allocator());
+            pmr::string key(data.try_get_relative(entry), mem);
             subs.emplace(std::move(key), std::move(entry));
         }
     }
 
     const FileEntry& FileEntry::operator()(std::string_view str) const {
         if (scanned) return (*this)[str];
-        std::filesystem::path rpath(path.c_str());
-        rpath /= str;
-        FileEntry entry = load_entry(rpath.string(), false, flat_subs.get_allocator().resource());
+        auto* mem = flat_subs.get_allocator().resource();
+        pmr::string full(path, mem);
+        if (!full.empty() && full.back() != '/' && full.back() != '\\') {
+            full.push_back(path_sep);
+        }
+        full.append(str);
+
+        if (auto it = flat_subs.find(full); it != flat_subs.end()) {
+            return it->second;
+        }
+        Error local_err(mem);
+        FileEntry entry = load_entry(full, false, mem, local_err);
         if (entry.invalid()) return gen_invalid();
         auto v = flat_subs.emplace(entry.path, std::move(entry));
         return v.first->second;
@@ -207,11 +258,11 @@ namespace alib6::io {
         if (data.empty() || type != Type::directory) return gen_invalid();
         if (!scanned) scan_subs();
 
-        pmr::string key(data, subs.get_allocator());
-        auto it = subs.find(key);
+        auto it = subs.find(data);
         if (it == subs.end()) {
-            char ch = key.empty() ? '\0' : key.back();
+            char ch = data.back();
             if (ch != '/' && ch != '\\') {
+                pmr::string key(data, subs.get_allocator());
                 key.push_back('/');
                 it = subs.find(key);
                 if (it == subs.end()) {

@@ -1,8 +1,8 @@
 /**
  * @file adata.h
- * @brief Aggregator header exposing the data structures, validators, and reflection layer. / 简单的数据结构
+ * @brief Aggregator header exposing AData containers, schemas/validators, serialization policies, and optional reflection. / 数据模块聚合头，提供 AData 结构、校验器、序列化策略与可选反射支持。
  * @author aaaa0ggmc
- * @date 2026/10/23
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(c) 2026
  */

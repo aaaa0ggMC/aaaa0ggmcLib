@@ -1,7 +1,7 @@
 /**
  * @file kernel.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 日志核心系统 (Logger 消息队列与多线程消费引擎、LogFactory 流式句柄工厂)
+ * @brief Core logging engine (Logger async/sync queue, PMR synchronized pool, LogFactory) / 日志核心系统 (alib6.log:kernel)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -30,8 +30,15 @@ export namespace alib6::log {
     class LogFactory;
 
     /**
-     * @brief 日志系统核心引擎
-     * 负责日志模块管理 (LogTarget / LogFilter)、生产者消息队列调度、PMR 内存池维护及后台工作线程分发。
+     * @brief Core logging engine managing targets, filters, PMR synchronized pool, and worker threads / 日志系统核心引擎
+     *
+     * Manages registered `LogTarget` / `LogFilter` modules, producer message queuing,
+     * thread-safe `pmr::synchronized_pool_resource` (`pool_res` wrapping `mem_res`), and
+     * background consumer `std::jthread` workers (`consumer_count > 0`) or inline synchronous
+     * dispatch (`consumer_count == 0`).
+     *
+     * @note `consumers` is declared last so background threads join/stop before `pool_res`,
+     * queues, targets, and filters are destroyed. `start_time_ns` uses `LogMsg::now_coarse_ns()`. / `consumers` 声明于末尾以确保工作线程在资源析构前完成汇合退出；`start_time_ns` 基于 `LogMsg::now_coarse_ns()` 初始化
      */
     struct Logger {
         using targets_t = pmr::deque<std::shared_ptr<LogTarget>>;
@@ -42,41 +49,68 @@ export namespace alib6::log {
     private:
         LoggerConfig config;
         memory_resource* mem_res{nullptr};
+        /// @brief Thread-safe pool backing the internal message queue so deque blocks don't contend with producer string formatting allocations.
+        pmr::synchronized_pool_resource msg_pool_res;
+        /// @brief Thread-safe pool wrapping mem_res so high-frequency log allocations reuse blocks instead of hitting raw upstream allocate/deallocate per message.
+        pmr::synchronized_pool_resource pool_res;
 
         std::mutex mod_lock;
         targets_t targets;
-        pmr::unordered_map<pmr::string, RefWrapper<targets_t>> search_targets;
+        pmr::unordered_map<
+            pmr::string,
+            RefWrapper<targets_t>,
+            alib6::TransparentStringHash,
+            alib6::TransparentStringEqual
+        > search_targets;
         filters_t filters;
-        pmr::unordered_map<pmr::string, RefWrapper<filters_t>> search_filters;
+        pmr::unordered_map<
+            pmr::string,
+            RefWrapper<filters_t>,
+            alib6::TransparentStringHash,
+            alib6::TransparentStringEqual
+        > search_filters;
+        std::atomic<bool> has_filters{false};
+
+        std::mutex header_pool_lock;
+        pmr::unordered_set<
+            pmr::string,
+            alib6::TransparentStringHash,
+            alib6::TransparentStringEqual
+        > header_pool;
 
         std::mutex msg_lock;
         std::condition_variable cv;
         std::condition_variable cv_flush;
-        std::vector<std::jthread> consumers;
-
-        std::mutex header_pool_lock;
-        pmr::unordered_set<pmr::string> header_pool;
-
         pmr::deque<LogMsg> messages;
+        u32 waiting_consumers{0};
         std::atomic<usize> message_size{0};
         std::atomic<usize> active_consumers{0};
+        std::atomic<u32> waiting_flush{0};
 
         usize back_pressure_threshold{0};
         std::atomic<bool> logger_running{true};
-        std::chrono::steady_clock::time_point start_time;
+        u64 start_time_ns{0};
+
+        /// @brief Declared last so consumer threads are joined/destroyed before pools, queues, targets and filters.
+        std::vector<std::jthread> consumers;
 
         void setup_consumer_threads();
         void consumer_func();
         usize fetch_messages(std::vector<LogMsg>& target);
 
     public:
+        /**
+         * @brief Construct a Logger with configuration and upstream PMR resource / 构造日志核心引擎
+         * @param cfg Logger concurrency, queue cap, and back-pressure settings / 日志引擎配置
+         * @param mem Upstream PMR memory resource wrapped by internal `pool_res` / 上游 PMR 内存资源
+         */
         explicit Logger(const LoggerConfig& cfg = LoggerConfig{}, memory_resource* mem = get_default_resource());
         ~Logger();
 
         Logger(const Logger&) = delete;
         Logger& operator=(const Logger&) = delete;
 
-        [[nodiscard]] memory_resource* get_allocator() const noexcept { return mem_res; }
+        [[nodiscard]] memory_resource* get_allocator() noexcept { return &pool_res; }
         [[nodiscard]] const LoggerConfig& get_config() const noexcept { return config; }
 
         /**
@@ -124,24 +158,24 @@ export namespace alib6::log {
             auto ptr = std::make_shared<T>(std::forward<Args>(args)...);
 
             std::lock_guard<std::mutex> lock(mod_lock);
-            pmr::string key(name, mem_res);
 
             if constexpr (IsLogTarget<T>) {
-                auto it = search_targets.find(key);
+                auto it = search_targets.find(name);
                 if (it == search_targets.end()) {
                     targets.push_back(ptr);
-                    search_targets.emplace(std::move(key), alib6::ref(targets, targets.size() - 1));
+                    search_targets.emplace(pmr::string(name, mem_res), alib6::ref(targets, targets.size() - 1));
                 } else {
                     it->second.get() = ptr;
                 }
             } else {
-                auto it = search_filters.find(key);
+                auto it = search_filters.find(name);
                 if (it == search_filters.end()) {
                     filters.push_back(ptr);
-                    search_filters.emplace(std::move(key), alib6::ref(filters, filters.size() - 1));
+                    search_filters.emplace(pmr::string(name, mem_res), alib6::ref(filters, filters.size() - 1));
                 } else {
                     it->second.get() = ptr;
                 }
+                has_filters.store(!filters.empty(), std::memory_order_release);
             }
             return ptr;
         }
@@ -153,10 +187,9 @@ export namespace alib6::log {
         bool remove_mod(std::string_view name) {
             static_assert(IsLogMod<T>, "T must derive from LogTarget or LogFilter!");
             std::lock_guard<std::mutex> lock(mod_lock);
-            pmr::string key(name, mem_res);
 
             if constexpr (IsLogTarget<T>) {
-                auto it = search_targets.find(key);
+                auto it = search_targets.find(name);
                 if (it == search_targets.end()) return false;
                 usize cached_idx = it->second.get_index();
                 search_targets.erase(it);
@@ -166,7 +199,7 @@ export namespace alib6::log {
                 targets.erase(targets.begin() + cached_idx);
                 return true;
             } else {
-                auto it = search_filters.find(key);
+                auto it = search_filters.find(name);
                 if (it == search_filters.end()) return false;
                 usize cached_idx = it->second.get_index();
                 search_filters.erase(it);
@@ -174,6 +207,7 @@ export namespace alib6::log {
                     if (v.get_index() > cached_idx) v.set_index(v.get_index() - 1);
                 }
                 filters.erase(filters.begin() + cached_idx);
+                has_filters.store(!filters.empty(), std::memory_order_release);
                 return true;
             }
         }
@@ -182,6 +216,7 @@ export namespace alib6::log {
             std::lock_guard<std::mutex> lock(mod_lock);
             search_filters.clear();
             filters.clear();
+            has_filters.store(false, std::memory_order_release);
         }
 
         void clear_target() {
@@ -191,20 +226,23 @@ export namespace alib6::log {
         }
 
         void clear_mod() {
-            clear_target();
-            clear_filter();
+            std::lock_guard<std::mutex> lock(mod_lock);
+            search_targets.clear();
+            targets.clear();
+            search_filters.clear();
+            filters.clear();
+            has_filters.store(false, std::memory_order_release);
         }
 
         template<IsLogMod T>
         [[nodiscard]] T* get_mod_raw(std::string_view name) {
             std::lock_guard<std::mutex> lock(mod_lock);
-            pmr::string key(name, mem_res);
             if constexpr (IsLogTarget<T>) {
-                auto it = search_targets.find(key);
+                auto it = search_targets.find(name);
                 if (it == search_targets.end()) return nullptr;
                 return dynamic_cast<T*>(it->second.get().get());
             } else {
-                auto it = search_filters.find(key);
+                auto it = search_filters.find(name);
                 if (it == search_filters.end()) return nullptr;
                 return dynamic_cast<T*>(it->second.get().get());
             }

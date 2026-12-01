@@ -1,3 +1,7 @@
+/**
+ * @file arouter.cpp
+ * @brief Trie-based command router construction (`Group`, BFS `add_route` merge) implementation. / 基于前缀树的命令路由器构建与 BFS 合并实现。
+ */
 #include <alib5/arouter.h>
 #include <deque>
 
@@ -19,7 +23,7 @@ Router::Node Router::Node::Group(std::string_view name,std::optional<RouterNode:
     std::pmr::string pname (str::unescape(name,parent->children.get_allocator().resource()),parent->children.get_allocator().resource());
     auto it = parent->children.find(pname);
     if(it == parent->children.end()){
-        n = &parent->children.emplace(pname,RouterNode{}).first->second;
+        n = &parent->children.emplace(pname,RouterNode(parent->children.get_allocator().resource())).first->second;
         n->rule = rulep;
     }else{
         n = &it->second;
@@ -30,8 +34,8 @@ Router::Node Router::Node::Group(std::string_view name,std::optional<RouterNode:
 
 bool Router::add_route(std::span<const std::string_view> path,RouterNode::Dispatcher dispatcher) ALIB5_NOEXCEPT {
     if(path.empty())return false;
-    // 注意：局部节点必须换个名字，否则 root.children.get_allocator() 会读到尚未构造的局部对象
-    RouterNode root_temp(root.children.get_allocator().resource());
+    auto* mem = root.children.get_allocator().resource();
+    RouterNode root_temp(mem);
     auto name = path[0];
     if(name.empty())return false;
     if(name.size() >= 2 && name.front() == '{' && name.back() == '}'){
@@ -50,44 +54,49 @@ bool Router::add_route(std::span<const std::string_view> path,RouterNode::Dispat
         }
         
         focus = &focus->children.emplace(
-            str::unescape(d,root.children.get_allocator().resource()),
-            RouterNode{root.children.get_allocator().resource()}
+            str::unescape(d,mem),
+            RouterNode{mem}
         ).first->second;
 
         focus->rule = rule;
     }
 
     focus->dispatcher = dispatcher;
+    if (focus->rule == RouterNode::Follow) {
+        focus->rule = RouterNode::Full;
+    }
 
-    return add_route(str::unescape(name,root.children.get_allocator().resource()),root_temp);
+    return add_route(str::unescape(name,mem),root_temp);
 }
 
 bool Router::add_route(std::string_view node_name,const RouterNode & nodes) ALIB5_NOEXCEPT {
-    std::deque<const RouterNode*> current_layer;
-    std::deque<const RouterNode*> next_layer;
+    auto* mem = root.children.get_allocator().resource();
+    std::pmr::deque<const RouterNode*> current_layer(mem);
+    std::pmr::deque<const RouterNode*> next_layer(mem);
 
-    std::deque<RouterNode*> appender;
-    std::deque<RouterNode*> next_appender;
+    std::pmr::deque<RouterNode*> appender(mem);
+    std::pmr::deque<RouterNode*> next_appender(mem);
     {
         RouterNode * current_focus = nullptr;
         /// 先检测是否已经有children了
-        for(auto &[name,node] : root.children){
-            if(name == node_name){
-                current_focus = &node;
-                if(nodes.rule != RouterNode::Follow && nodes.rule != node.rule){
-                    /// 规则冲突
-                    invoke_error(err_conflict_router,"Conflict root route rule {}",node_name);
-                    return false;
-                }
-                if(nodes.rule != RouterNode::Follow)current_focus->dispatcher = nodes.dispatcher;
-                break;
+        auto it = root.children.find(node_name);
+        if(it != root.children.end()){
+            current_focus = &it->second;
+            if(nodes.rule != RouterNode::Follow && nodes.rule != it->second.rule){
+                /// 规则冲突
+                invoke_error(err_conflict_router,"Conflict root route rule {}",node_name);
+                return false;
             }
+            if(nodes.rule != RouterNode::Follow || nodes.dispatcher.id != 0)current_focus->dispatcher = nodes.dispatcher;
         }
         if(!current_focus){
-            // 既然是全新node，直接覆盖所有规则就行了
+            if (nodes.rule == RouterNode::Any && root.find_any().second != nullptr) {
+                invoke_error(err_conflict_router,"Root node would have 2 ANY leaves, which is forbidden! {}",node_name);
+                return false;
+            }
             current_focus = 
                 &(root.children.emplace(
-                    node_name,
+                    std::pmr::string(node_name, mem),
                     nodes
                 ).first->second);
         }
@@ -133,22 +142,19 @@ bool Router::add_route(std::string_view node_name,const RouterNode & nodes) ALIB
                         invoke_error(err_conflict_router,"Conflict route rule {}",name);
                         return false;
                     }
-                    if(t.rule != RouterNode::Follow)r.dispatcher = t.dispatcher;
+                    if(t.rule != RouterNode::Follow || t.dispatcher.id != 0)r.dispatcher = t.dispatcher;
                     // 不冲突的话就可以迭代下一层级了
                     next_appender.push_back(&r);
                     next_layer.push_back(nullptr);
                     next_layer.push_back(&t);
-                    //for(auto & [n,l] : t.children){
-                    //    next_layer.push_back(&l);
-                    //}
                 }
             }
         }
 
-        current_layer = next_layer;
-        appender = next_appender;
-        next_appender = {};
-        next_layer = {};
+        current_layer = std::move(next_layer);
+        appender = std::move(next_appender);
+        next_appender.clear();
+        next_layer.clear();
     }
     return true;
 }

@@ -1,7 +1,7 @@
 /**
  * @file validator_debug.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief Schema 校验树调试输出实现 (alib6.data)
+ * @brief Implementation of Validator rule-tree debug printer (`print_validator`) / Schema 校验树调试输出实现 (alib6.data)
  * @version 6.0
  * @date 2026-08-26
  * 

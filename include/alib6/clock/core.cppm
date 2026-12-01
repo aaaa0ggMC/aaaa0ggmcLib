@@ -1,7 +1,7 @@
 /**
  * @file core.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 高精度分段时钟与触发器 (alib6.clock:core)
+ * @brief High-resolution segmented Clock and interval Trigger / 高精度分段时钟与触发器 (alib6.clock:core)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -20,7 +20,7 @@ export namespace alib6 {
     using clock_source = std::chrono::steady_clock;
 
     /**
-     * @brief 高精度分段时钟类
+     * @brief High-resolution pauseable stopwatch clock backed by std::chrono::steady_clock / 高精度分段时钟类
      */
     struct Clock {
         enum class Status {
@@ -114,7 +114,8 @@ export namespace alib6 {
     };
 
     /**
-     * @brief 时间间隔触发器 (满足 CanUntil 概念)
+     * @brief Periodic interval trigger bound to a Clock (satisfies alib6::co::CanUntil) / 时间间隔触发器 (满足 CanUntil 概念)
+     * @note Holds a non-owning pointer `m_clock` to an external `Clock`; if the `Clock` moves or lives inside an owning wrapper (such as `RateLimiter`), call `set_clock()` to rebind `m_clock` / 持有外部 `Clock` 的非拥有指针，宿主迁移时需调用 `set_clock()` 重绑定
      */
     struct Trigger {
         Clock* m_clock{nullptr};

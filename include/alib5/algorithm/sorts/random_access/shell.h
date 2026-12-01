@@ -1,7 +1,7 @@
 /**
- * @file shell.inl
+ * @file shell.h
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 希尔排序
+ * @brief Shell sort with configurable gap sequences (Div2, Knuth, Hibbard). / 希尔排序实现（支持 Div2、Knuth 与 Hibbard 三种步长序列）。
  * @version 5.0
  * @date 2026-07-15
  * 
@@ -13,15 +13,25 @@
 #include <alib5/algorithm/sorts/base.h>
 
 namespace alib5::algo::sort{
-    /// @brief 不同的希尔排序类型
+    /// @brief Gap sequence schedule used by shell(). / 希尔排序步长序列类型。
     enum class ShellGapType{ 
-        Div2, 
-        Knuth, 
-        Hibbard 
+        Div2,    ///< Halving sequence: `N/2, N/4, ..., 1`. / 二分递减步长序列。
+        Knuth,   ///< Knuth sequence: `3h + 1` (`1, 4, 13, 40, ...`). / Knuth 步长序列（`3h + 1`）。
+        Hibbard  ///< Hibbard sequence: `2^k - 1` (`1, 3, 7, 15, ...`). / Hibbard 步长序列（`2^k - 1`）。
     };
 
     /**
-     * @brief [R] Simple shell sort. Time complexity O(n^1.3) - O(n^2). Tier: D
+     * @brief [R] Shell sort (gap-diminishing insertion sort). Time complexity `O(n^1.3) - O(n^2)`. Tier: D. / 希尔排序（递减步长插入排序），时间复杂度 `O(n^1.3) - O(n^2)`。
+     *
+     * @tparam GapType Gap sequence schedule (`Div2`, `Knuth`, or `Hibbard`). / 步长序列策略。
+     * @tparam IterType Random-access iterator type. / 随机访问迭代器类型。
+     * @tparam CompareFn Comparator functor type satisfying `IsCompareFn`. / 满足 `IsCompareFn` 的比较器类型。
+     * @tparam InjectFn Shift-notification hook type satisfying `IsInjectFn`. / 满足 `IsInjectFn` 的移动注入回调类型。
+     * @param i_begin Start of the range to sort. / 待排序区间起始迭代器。
+     * @param i_end End of the range to sort. / 待排序区间结束迭代器。
+     * @param i_compare Binary strict-weak-order comparator. / 二元比较函数。
+     * @param reverse Sort in descending order if true. / 若为 true 则按逆序排序。
+     * @param i_inject Optional hook invoked on element shifts `(src_idx, dst_idx)`. / 可选移动回调，传入 `(src_idx, dst_idx)`。
      * 
      * @par Notes / 备注:
      * Basically insertion sort with a gap. / 就是带上gap的插入排序

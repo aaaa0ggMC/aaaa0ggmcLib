@@ -58,9 +58,10 @@ TEST(CompactTest, LoadConfigFromMissingFile) {
 
 TEST(CompactTest, LoadConfigFromRealFile) {
     using namespace alib5;
-    const char* path = "/tmp/opencode/alib5_load_config_test.json";
+    const auto path_obj = std::filesystem::temp_directory_path() / "alib5_load_config_test.json";
+    const std::string path = path_obj.string();
     {
-        FILE* f = std::fopen(path, "w");
+        FILE* f = std::fopen(path.c_str(), "w");
         ASSERT_NE(f, nullptr);
         std::fputs(R"({"host":"10.0.0.1","port":1234,"note":"hi"})", f);
         std::fclose(f);
@@ -72,6 +73,9 @@ TEST(CompactTest, LoadConfigFromRealFile) {
     EXPECT_EQ(cfg.host, "10.0.0.1");
     EXPECT_EQ(cfg.port, 1234);
     EXPECT_EQ(cfg.note, "hi");
+
+    std::error_code ec;
+    std::filesystem::remove(path_obj, ec);
 }
 
 TEST(CompactTest, LoadConfigReturningTReportsViaInvokeError) {
@@ -159,9 +163,10 @@ TEST(CompactTest, LoadConfigIgnoreMissing) {
 
 TEST(CompactTest, LoadConfigFromEntrySource) {
     using namespace alib5;
-    const char* path = "/tmp/opencode/alib5_load_config_entry_test.json";
+    const auto path_obj = std::filesystem::temp_directory_path() / "alib5_load_config_entry_test.json";
+    const std::string path = path_obj.string();
     {
-        FILE* f = std::fopen(path, "w");
+        FILE* f = std::fopen(path.c_str(), "w");
         ASSERT_NE(f, nullptr);
         std::fputs(R"({"host":"entry.host","port":4321})", f);
         std::fclose(f);

@@ -4,7 +4,7 @@
  * 与日志有关的函数库
  * @author aaaa0ggmc
  * @last-date 2025/04/04
- * @date 2026/10/26
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(C)2025
  ********************************
@@ -35,6 +35,7 @@
 #include <alib5/log/base_mod.h>
 
 #include <format>
+#include <charconv>
 #include <unordered_map>
 #include <deque>
 #include <thread>
@@ -83,7 +84,13 @@ namespace alib5{
         t.modifier(std::forward<Args>(args)...);   
     };
 
-    /// @brief 日志核心，负责日志队列维护、转发
+    /**
+     * @brief Core logging engine managing the message queue, consumer threads, filter pipeline, and output targets. / 日志核心引擎：负责消息队列、消费者线程池、过滤器链与输出目标管理。
+     * @note PMR & Thread-safety / 内存与线程安全:
+     *       Internally owns thread-safe `std::pmr::synchronized_pool_resource` pools (`msg_buf`, `msg_str_buf`, `tag_buf`)
+     *       for zero-contention message bodies and tags. Multiple producer threads may push messages concurrently;
+     *       `~Logger()` drains remaining queued messages and joins all consumer `std::jthread`s cleanly before destroying pools.
+     */
     struct ALIB5_API Logger{
         using targets_t = std::deque<std::shared_ptr<LogTarget>>;
         using filters_t = std::deque<std::shared_ptr<LogFilter>>;
@@ -93,10 +100,8 @@ namespace alib5{
         /// @brief Logger配置
         LoggerConfig config;       
 
+    private:
         /// @brief 修改mods时上锁
-        // openclaude查出来了append_mod不是线程安全的
-        // 虽然我觉得这个东西实际上单线程就干好了，运行时不变
-        // 但是既然都查出来了，那就改一下
         std::mutex mod_lock;
         /// @brief 输出对象缓存
         targets_t targets;
@@ -116,13 +121,8 @@ namespace alib5{
             detail::TransparentStringHash,
             detail::TransparentStringEqual
         > search_filters;
-
-        /// @brief 锁，目前还是相信std::mutex的力量
-        std::mutex msg_lock;
-        /// @brief 换成CV似乎更好？
-        std::condition_variable cv;
-        /// @brief 线程池，用来管理consumer
-        std::vector<std::jthread> consumers; 
+        /// @brief 原子快速标志：当前是否注册了至少一个过滤器，避免无过滤器的快速路径加 mod_lock
+        std::atomic<bool> has_filters { false };
 
         /// @brief 普通资源池锁，由于处于配置阶段就不这个讲究细分了
         std::mutex monotic_pool_lock;
@@ -132,22 +132,40 @@ namespace alib5{
             detail::TransparentStringHash,
             detail::TransparentStringEqual
         > header_pool;
-        /// @brief 专门给消息池的内存池 
-        std::pmr::polymorphic_allocator<LogMsg> msg_alloc;
-        /// @brief 消息池的resource
+        /// @brief 消息池的resource（声明在 msg_alloc 与 messages 之前，保证生命周期更长）
         std::pmr::synchronized_pool_resource msg_buf;
-        
-        /// @brief 消息池
+        /// @brief 专门给消息池的内存池
+        std::pmr::polymorphic_allocator<LogMsg> msg_alloc;
+    public:
+        /// @brief 可能涉及多线程同时操作&分配，因此需要sync，无奈之举（声明在 messages/consumers 之前）
+        std::pmr::synchronized_pool_resource msg_str_buf;
+        /// @brief 字符串数据池
+        std::pmr::polymorphic_allocator<char> msg_str_alloc;
+        /// @brief Tag池resource（声明在 messages/consumers 之前）
+        std::pmr::synchronized_pool_resource tag_buf;
+        /// @brief 用于存储tag的池子
+        std::pmr::polymorphic_allocator<LogCustomTag> tag_alloc;
+    private:
+        /// @brief 消息池（声明在 msg_str_buf/tag_buf/msg_buf 之后、consumers 之前）
         std::pmr::deque<LogMsg> messages;
         /// @brief 消息池大小，减小size()调用啥的
-        std::atomic<int> message_size;
-        
+        std::atomic<int> message_size { 0 };
+
+        /// @brief 锁，目前还是相信std::mutex的力量
+        std::mutex msg_lock;
+        /// @brief 换成CV似乎更好？
+        std::condition_variable cv;
+        /// @brief 当前阻塞在 cv.wait 上的消费者数量（在 msg_lock 下维护），避免无休眠消费者时触发多余 futex_wake
+        uint32_t waiting_consumers { 0 };
         /// @brief 背压阈值
-        uint64_t back_pressure_threshold;
-        /// @brief 线程能继续运行的flag
-        bool logger_not_on_destroying;
+        uint64_t back_pressure_threshold { 0 };
+        /// @brief 线程能继续运行的原子标志（由 ~Logger 在 msg_lock 下置为 false）
+        std::atomic<bool> logger_not_on_destroying { true };
         /// @brief 缓存的开始时间
-        timespec start_time;
+        timespec start_time {};
+
+        /// @brief 线程池，用来管理consumer（必须声明在最后，保证先于资源/队列/mod销毁）
+        std::vector<std::jthread> consumers;
 
         /// @brief 初始化consumer线程
         void setup_consumer_threads();
@@ -179,18 +197,9 @@ namespace alib5{
             T & container
         );
 
+    public:
         /// @brief 内部处理，会直接调用std::move高效交换数据
         bool push_message_pmr(int level,std::string_view head,std::pmr::string & body,const LogMsgConfig & cfg,std::pmr::vector<LogCustomTag> * tags = NULL);
-    public:
-        /// @brief 字符串数据池
-        std::pmr::polymorphic_allocator<char> msg_str_alloc;
-        /// @brief 可能涉及多线程同时操作&分配，因此需要sync，无奈之举
-        std::pmr::synchronized_pool_resource msg_str_buf;
-        /// @brief 用于存储tag的池子
-        std::pmr::polymorphic_allocator<LogCustomTag> tag_alloc;
-        /// @brief Tag池resource
-        std::pmr::synchronized_pool_resource tag_buf;
-        
         /// @brief 初始化内存池，配置......
         Logger(const LoggerConfig & cfg = LoggerConfig());
 
@@ -228,6 +237,7 @@ namespace alib5{
         void clear_mod();
         /// @brief 获取模块，请不要缓存内容！
         template<IsLogMod T> inline T* get_mod_raw(std::string_view name){
+            std::lock_guard<std::mutex> lock(mod_lock);
             if constexpr(IsLogTarget<T>){
                 auto i = search_targets.find(name);
                 if(i == search_targets.end())return nullptr;
@@ -240,6 +250,7 @@ namespace alib5{
         }
         /// @brief 安全获取内容，但是使用比较繁琐，需要先使用has_data确认，然后ret.get()->XX使用
         template<IsLogMod T> auto get_mod_handle(std::string_view name){
+            std::lock_guard<std::mutex> lock(mod_lock);
             if constexpr(IsLogTarget<T>){
                 auto i = search_targets.find(name);
                 if(i == search_targets.end())return ref(targets,UINT32_MAX);
@@ -256,7 +267,13 @@ namespace alib5{
         ~Logger();
     };
 
-    /// @brief 提供对日志的快捷输出
+    /**
+     * @brief Lightweight logger handle / factory binding a header string, default log level, pre-filter predicate, and `LogMsgConfig`. / 轻量日志工厂：绑定模块头、默认日志级别、前置剪枝谓词与消息格式配置。
+     * @note PMR & Thread-safety / 内存与线程安全:
+     *       Interns `cfg.header` into `Logger::header_pool` on construction so `std::string_view` headers never dangle.
+     *       Safe to share across threads for concurrent `log()` / `operator()` / `operator<<` calls once constructed,
+     *       provided `cfg` itself is not mutated concurrently.
+     */
     struct ALIB5_API LogFactory{
         /// @brief 绑定的Logger对象
         Logger& logger;
@@ -302,7 +319,7 @@ namespace alib5{
         /// @brief 信息转发到Logger
         inline bool log(int level,std::string_view message){
             if(cfg.level_should_keep && !cfg.level_should_keep(level))return false;
-            return logger.push_message(level,"",message,cfg.msg);
+            return logger.push_message(level,cfg.header,message,cfg.msg);
         }
         /// @brief 信息转发到Logger，适配LogLevel
         inline bool log(LogLevel level,std::string_view message){
@@ -424,8 +441,14 @@ namespace alib5{
         }();
         if(cfg.gen_date){
             static thread_local time_t old_time = 0;
+            #ifdef __linux__
+            timespec ts{};
+            clock_gettime(CLOCK_REALTIME_COARSE, &ts);
+            time_t rawtime = ts.tv_sec;
+            #else
             time_t rawtime;
             std::time(&rawtime);
+            #endif
             if(rawtime != old_time){
                 struct tm ptminfo;
                 #ifdef __linux
@@ -447,33 +470,51 @@ namespace alib5{
         if(cfg.disable_extra_information){body.push_back('\n');return body;}
         [[maybe_unused]] static thread_local bool inited = [&]{
             scomposed().clear();
-            scomposed().resize(compose_str_resize);
+            scomposed().reserve(compose_str_resize);
             return false;
         }();
         // 只要保证按照LogMsg的顺序递归而不是lot，那么这个就是valid的
         if(generated)return scomposed();
-        size_t beg = 0;
 
-        scomposed().clear();
-        scomposed().resize(scomposed().capacity());
-        if(cfg.gen_date)beg += snprintf(scomposed().data() + beg,scomposed().size() - beg,
-            "[%s]",sdate().c_str());
-        if(cfg.out_level && cfg.level_cast)beg += snprintf(scomposed().data() + beg,scomposed().size() - beg,
-            "[%s]",cfg.level_cast(level).data());
-        if(cfg.out_header && header.data() != nullptr && header.size())beg += snprintf(scomposed().data() + beg,scomposed().size() - beg,
-            "[%s]",header.data());
-        if(cfg.gen_time)beg += snprintf(scomposed().data() + beg,scomposed().size() - beg,
-            "[%.2lfms]",timestamp);
-        if(cfg.gen_thread_id)beg += snprintf(scomposed().data() + beg,scomposed().size() - beg,
-            "[TID%lu]",thread_id);
-        scomposed().resize(beg);
-        scomposed().append(":");
-        
-        scomposed() += body;
-        scomposed().append(cfg.separator);
+        auto& out = scomposed();
+        out.clear();
+        if(out.capacity() < compose_str_resize) out.reserve(compose_str_resize);
+
+        if(cfg.gen_date){
+            out.push_back('[');
+            out.append(sdate());
+            out.push_back(']');
+        }
+        if(cfg.out_level && cfg.level_cast){
+            out.push_back('[');
+            out.append(cfg.level_cast(level));
+            out.push_back(']');
+        }
+        if(cfg.out_header && !header.empty()){
+            out.push_back('[');
+            out.append(header);
+            out.push_back(']');
+        }
+        if(cfg.gen_time){
+            out.push_back('[');
+            char buf[32];
+            auto res = std::to_chars(buf, buf + sizeof(buf), timestamp, std::chars_format::fixed, 2);
+            out.append(buf, static_cast<size_t>(res.ptr - buf));
+            out.append("ms]");
+        }
+        if(cfg.gen_thread_id){
+            out.append("[TID");
+            char buf[32];
+            auto res = std::to_chars(buf, buf + sizeof(buf), thread_id);
+            out.append(buf, static_cast<size_t>(res.ptr - buf));
+            out.push_back(']');
+        }
+        out.push_back(':');
+        out.append(body);
+        out.append(cfg.separator);
         generated = true;
 
-        return scomposed();
+        return out;
     }
 
     inline void LogMsg::move_msg(LogMsg&& msg){
@@ -524,11 +565,17 @@ namespace alib5{
     }
 
     inline void Logger::flush_targets(){
-        // flush targets
-        for(auto& target : targets){
+        static thread_local std::vector<std::shared_ptr<LogTarget>> tl_targets;
+        tl_targets.clear();
+        {
+            std::lock_guard<std::mutex> lock(mod_lock);
+            tl_targets.assign(targets.begin(), targets.end());
+        }
+        for(auto& target : tl_targets){
             if(!target->enabled)continue;
             target->flush();
         }
+        tl_targets.clear();
     }
 
     inline bool Logger::push_message(int level,std::string_view header,std::string_view body,LogMsgConfig & cfg){
@@ -538,19 +585,26 @@ namespace alib5{
     }
 
     inline void Logger::clear_filter(){
+        std::lock_guard<std::mutex> lock(mod_lock);
         search_filters.clear();
         filters.clear();
+        has_filters.store(false, std::memory_order_release);
     }
 
     inline void Logger::clear_target(){
+        std::lock_guard<std::mutex> lock(mod_lock);
         search_targets.clear();
         targets.clear();
     }
 
     /// @brief 清空所有module，包含targets和filter
     inline void Logger::clear_mod(){
-        clear_target();
-        clear_filter();
+        std::lock_guard<std::mutex> lock(mod_lock);
+        search_targets.clear();
+        targets.clear();
+        search_filters.clear();
+        filters.clear();
+        has_filters.store(false, std::memory_order_release);
     }
 
     template<class T,class... Args> inline std::shared_ptr<T> Logger::append_mod(std::string_view name,Args&&... args){
@@ -561,7 +615,6 @@ namespace alib5{
         // 这里我就全局锁算了，又不是常用操作
         std::lock_guard<std::mutex> lock(mod_lock);
         if constexpr(std::is_base_of_v<LogTarget,T>){
-            /// @todo 懒得理你
             auto it = search_targets.find(name);
             if(it == search_targets.end()){
                 targets.push_back(ptr);
@@ -577,6 +630,7 @@ namespace alib5{
             }else{
                 it->second = ptr;
             }
+            has_filters.store(!filters.empty(), std::memory_order_release);
         }
         return ptr;
     }
@@ -589,7 +643,9 @@ namespace alib5{
         if constexpr(std::is_base_of_v<LogTarget,T>){
             return safe_remove_mod(name,search_targets,targets);
         }else{
-            return safe_remove_mod(name,search_filters,filters);
+            bool ok = safe_remove_mod(name,search_filters,filters);
+            has_filters.store(!filters.empty(), std::memory_order_release);
+            return ok;
         }
     }
 

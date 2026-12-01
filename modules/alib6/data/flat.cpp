@@ -1,7 +1,7 @@
 /**
  * @file flat.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief Flat 扁平化文本策略的转储与有损解析实现 (alib6.data)
+ * @brief Implementation of Flat text policy dumping and lossy parsing / Flat 扁平化文本策略的转储与有损解析实现 (alib6.data)
  * @version 6.0
  * @date 2026-09-29
  * 

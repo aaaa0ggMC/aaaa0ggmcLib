@@ -1,7 +1,7 @@
 /**
  * @file sys.cpp
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 系统信息与硬件监控实现 (隐藏底层操作系统 API)
+ * @brief Platform-isolated OS hardware, CPU brand, memory usage, and Windows VT100 setup / 系统信息与硬件监控实现 (alib6.core)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -14,8 +14,7 @@ module;
 #ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
-#else
-#include <unistd.h>
+#include <io.h>
 #endif
 
 module alib6.core;
@@ -28,6 +27,7 @@ namespace alib6::sys {
 #ifdef _WIN32
     void enable_virtual_terminal() noexcept {
         HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
+        if (hConsole == INVALID_HANDLE_VALUE || hConsole == nullptr) return;
         DWORD consoleMode;
         if (GetConsoleMode(hConsole, &consoleMode)) {
             consoleMode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
@@ -42,12 +42,14 @@ namespace alib6::sys {
             }
 
             ~AutoFix() {
-                // 退出时静默重置颜色，防止污染用户的终端环境
-                std::fputs("\033[0m", stdout);
+                // 仅当 stdout 为交互式终端时重置颜色，避免污染重定向文件/管道
+                if (_isatty(_fileno(stdout))) {
+                    std::fputs("\033[0m", stdout);
+                }
             }
         };
 
-        static AutoFix __autofix_trigger;
+        static AutoFix autofix_trigger;
     }
 #else
     void enable_virtual_terminal() noexcept {}
@@ -58,7 +60,7 @@ namespace alib6::sys {
         HKEY hKey;
         if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Hardware\\Description\\System\\CentralProcessor\\0", 0, KEY_QUERY_VALUE, &hKey) == ERROR_SUCCESS) {
             char tchData[1024] = {0};
-            DWORD dwSize = sizeof(tchData);
+            DWORD dwSize = sizeof(tchData) - 1;
             if (RegQueryValueExA(hKey, "ProcessorNameString", 0, nullptr, reinterpret_cast<LPBYTE>(tchData), &dwSize) == ERROR_SUCCESS) {
                 RegCloseKey(hKey);
                 return pmr::string(tchData, mem);
@@ -135,20 +137,21 @@ namespace alib6::sys {
 #else
         if (FILE* f = std::fopen("/proc/meminfo", "r")) {
             char line[128];
-            long long total = 0, free = 0, buffers = 0, cached = 0, reclaimable = 0, s_total = 0, s_free = 0;
+            long long total = 0, mem_avail = -1, free = 0, buffers = 0, cached = 0, reclaimable = 0, s_total = 0, s_free = 0;
             while (std::fgets(line, sizeof(line), f)) {
                 long long val = 0;
                 if (std::sscanf(line, "MemTotal: %lld", &val) == 1) total = val;
+                else if (std::sscanf(line, "MemAvailable: %lld", &val) == 1) mem_avail = val;
                 else if (std::sscanf(line, "MemFree: %lld", &val) == 1) free = val;
                 else if (std::sscanf(line, "Buffers: %lld", &val) == 1) buffers = val;
-                else if (std::sscanf(line, "Cached: %lld", &cached) == 1) cached = val;
-                else if (std::sscanf(line, "SReclaimable: %lld", &reclaimable) == 1) reclaimable = val;
-                else if (std::sscanf(line, "SwapTotal: %lld", &s_total) == 1) s_total = val;
-                else if (std::sscanf(line, "SwapFree: %lld", &s_free) == 1) s_free = val;
+                else if (std::sscanf(line, "Cached: %lld", &val) == 1) cached = val;
+                else if (std::sscanf(line, "SReclaimable: %lld", &val) == 1) reclaimable = val;
+                else if (std::sscanf(line, "SwapTotal: %lld", &val) == 1) s_total = val;
+                else if (std::sscanf(line, "SwapFree: %lld", &val) == 1) s_free = val;
             }
             std::fclose(f);
 
-            long long available = free + buffers + cached + reclaimable;
+            long long available = (mem_avail >= 0) ? mem_avail : (free + buffers + cached + reclaimable);
             ret.physical_total = total * 1024;
             ret.physical_used  = (total > available ? (total - available) : 0) * 1024;
             ret.page_total     = s_total * 1024;

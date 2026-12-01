@@ -3,7 +3,7 @@
  * @brief Base module interfaces (LogTarget / LogFilter) for the logging pipeline. / 基础module接口
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
  * @version 0.1
- * @date 2026/06/18
+ * @date 2026/12/01
  *
  * @copyright Copyright(c)2025 aaaa0ggmc
  *
@@ -16,7 +16,10 @@
 
 namespace alib5{
     /**
-     * @brief Output sink interface: writes formatted log messages to a destination.
+     * @brief Output sink interface: writes formatted log messages to a destination. / 日志输出目标接口：将格式化后的日志消息写入目标介质。
+     * @note Thread-safety / 线程安全:
+     *       `write()` and `flush()` may be invoked from multiple consumer threads (when `consumer_count > 1`)
+     *       or from producer threads (under synchronous or back-pressure mode); custom sinks must synchronize internal state.
      * @par Original Comment:
      * 输出对象
      */
@@ -69,14 +72,11 @@ namespace alib5{
         virtual inline void close(){}
 
         /**
-         * @brief Auto-closes resources on destruction.
+         * @brief Virtual destructor; derived sinks are responsible for flushing/closing their own handles.
          * @par Original Comment:
-         * 自动关闭资源
+         * 虚析构函数（派生类需自行完成 flush/close，避免基类析构期间发生虚函数退化调用）
          */
-        virtual ~LogTarget(){
-            flush();
-            close();
-        }
+        virtual ~LogTarget() = default;
     };
 
     /**

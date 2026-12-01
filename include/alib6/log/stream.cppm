@@ -1,7 +1,7 @@
 /**
  * @file stream.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 日志流式上下文 StreamedContext 与操作符重载管道 (支持编译期注入、格式化、Tag 标签与参数绑定)
+ * @brief Move-only StreamedContext pipeline with PMR string buffering and manipulator dispatch / 日志流式上下文与操作符重载管道 (alib6.log:stream)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -292,7 +292,7 @@ export namespace alib6::log {
             std::move(*this) << std::forward<T>(val.v);
             usize clen2 = cache_str.size();
 
-            if (clen + val.max_length < clen2) {
+            if (clen2 > clen && (clen2 - clen) > val.max_length) {
                 cache_str.resize(clen + val.max_length);
                 if (val.need_fmt) {
                     usize omitted_bytes = clen2 - clen - val.max_length;

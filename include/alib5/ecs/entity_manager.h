@@ -2,7 +2,7 @@
  * @file entity_manager.h
  * @brief Entity manager maintaining entities, component pools and dependency injection. / 实体管理
  * @author aaaa0ggmc
- * @date 2026/10/26
+ * @date 2026/12/01
  * @version 5.0
  * @copyright Copyright(c) 2026
  */
@@ -23,8 +23,12 @@ namespace alib5::ecs{
     class EntityWrapper;
 
     /**
-     * @brief Entity manager owning component pools and a linear entity store with slot reuse.
+     * @brief Entity manager owning component pools and a linear entity store with slot reuse. / 实体管理器，持有组件池与支持槽位复用的线性实体存储。
      * @start-date 2025/11/27
+     * @note PMR & Thread-safety / 内存与线程安全:
+     *       All entity storage, component pools, and pool objects themselves are allocated from the
+     *       injected `mem` (`std::pmr::memory_resource*`). Not thread-safe; concurrent entity/component
+     *       mutations require external synchronization.
      * @par Original Comment:
      * 实体管理器
      */
@@ -353,9 +357,8 @@ namespace alib5::ecs{
                     }
                 }
                 if constexpr(ComponentTraits<T>::slot_id){
-                    if(flag){
-                        comp.slot(index);
-                    }
+                    (void)flag;
+                    comp.slot(index);
                 }
                 p->mapper.emplace(e.id,index);
                 return ref(p->data,index);
@@ -458,25 +461,30 @@ namespace alib5::ecs{
         // ==================== 多组件复合查询视图 ====================
 
         /**
-         * @brief Build a multi-component joint query view (alib6 `EntityManager::view` parity).
+         * @brief Build a multi-component joint query view (alib6 `EntityManager::view` parity). / 构建多组件联合查询视图。
          * @tparam ...Components 组件类型列表 / component types to query
+         * @return View<Components...> 联合查询视图对象 / joint query view bound to this manager
          */
         template<class... Components> [[nodiscard]] auto view();
 
         /**
-         * @brief Wrap an existing entity handle.
+         * @brief Wrap an existing entity handle into a convenience wrapper. / 将已有实体句柄包装为便捷操作器。
          * @param e 实体 / entity handle
+         * @return EntityWrapper 实体包装器 / convenience handle wrapper
          */
         [[nodiscard]] EntityWrapper wrap(const Entity & e);
 
         /**
-         * @brief Create a new entity and wrap it.
+         * @brief Create a new entity and return it wrapped in an `EntityWrapper`. / 创建新实体并返回其便捷包装器。
+         * @return EntityWrapper 绑定新实体的包装器 / wrapper owning the newly created entity handle
          */
         [[nodiscard]] EntityWrapper create_wrapper();
     };
 
     /**
-     * @brief RAII wrapper around an EntityManager-owned entity providing component accessors.
+     * @brief Convenience handle wrapper around an EntityManager-owned entity providing component accessors. / 面向 EntityManager 实体的便捷句柄包装器。
+     * @note Does NOT destroy the entity on destruction; call `destroy()` explicitly when entity lifetime should end. / 析构不会自动销毁实体，如需销毁请显式调用 `destroy()`。
+     * @note PMR & Thread-safety / 内存与线程安全: Holds a non-owning reference to `EntityManager`; shares the manager's PMR allocator and thread-safety requirements.
      * @par Original Comment:
      * 实体的wrapper
      */
@@ -556,7 +564,6 @@ namespace alib5::ecs{
          * 获取对应的组件
          */
         template<class T> std::optional<EntityManager::ref_t<T>> get(){
-            panic_debug(!is_valid(),"EntityWrapper::get on invalid entity!");
             return em.get_component<T>(e);
         }
 
@@ -572,9 +579,9 @@ namespace alib5::ecs{
         }
 
         /**
-         * @brief Attach multiple components at once.
+         * @brief Attach multiple components at once. / 批量为实体挂载多个组件。
          * @tparam ...Cs 组件类型 / component types
-         * @return 组件安全引用的tuple，无法通过std::get<基础类型获取>，可以通过alib::g3::ecs::get<基础类型>获取 / tuple of safe references
+         * @return 组件安全引用的tuple，无法通过std::get<基础类型>获取，可以通过 `alib5::ecs::get<基础类型>` 获取 / tuple of safe references (extract via `alib5::ecs::get<T>`)
          * @par Original Comment:
          * 添加若干组件
          */
@@ -615,22 +622,26 @@ namespace alib5::ecs{
     };
 
     /**
-     * @brief Multi-component joint query view (alib6 `ecs::View` parity).
+     * @brief Multi-component joint query view (alib6 `ecs::View` parity). / 多组件联合查询视图。
      *
+     * @details
      * Picks the smallest matching component pool as the lead and filters every
      * candidate by the remaining pools, so iteration cost tracks the rarest component.
+     * 选取存活数量最小的组件池作为主遍历驱动，再用其余组件池过滤，时间复杂度与最稀疏组件成正比。
      *
      * @tparam ...Components 待查询的组件类型列表 / component types to query
+     * @note Thread-safety / 线程安全: Read-only traversal assumes no concurrent structural mutations (`add_component`, `remove_component`, `destroy_entity`) on the underlying `EntityManager`.
      */
     template<class... Components>
     struct View {
-        EntityManager* em{nullptr};
+        EntityManager* em{nullptr}; ///< Non-owning pointer to the queried manager. / 所查询的 EntityManager 非拥有指针。
 
+        /// @brief Construct a view bound to @p manager. / 构造绑定到 @p manager 的查询视图。
         constexpr explicit View(EntityManager& manager) noexcept : em(&manager) {}
 
         /**
-         * @brief 迭代器支持（alib6 回移）：支持结构化绑定
-         * `for (auto [e, compA, compB] : em.view<A, B>())`。
+         * @brief Forward iterator yielding `std::tuple<Entity, Components&...>`. / 前向迭代器，解引用产出 `std::tuple<Entity, Components&...>`。
+         * @details Supports range-for structured bindings: `for (auto [e, compA, compB] : em.view<A, B>())`.
          */
         struct Iterator {
             using iterator_category = std::forward_iterator_tag;
@@ -641,6 +652,8 @@ namespace alib5::ecs{
             std::tuple<ComponentPool<Components>*...> pools{};
             std::pmr::unordered_map<id_t, size_t>::const_iterator current_it{};
             std::pmr::unordered_map<id_t, size_t>::const_iterator end_it{};
+            Entity cached_entity{};
+            size_t cached_slots[sizeof...(Components) ? sizeof...(Components) : 1]{};
 
             Iterator() = default;
 
@@ -681,8 +694,9 @@ namespace alib5::ecs{
         };
 
         /**
-         * @brief High-performance traversal supporting func(Entity, Components&...)
-         * and func(Components&...).
+         * @brief High-performance traversal supporting `func(Entity, Components&...)`, `func(Components&...)`, and `func(Entity, RefWrapper<...>)`. / 高性能遍历回调支持以上三种签名。
+         * @tparam F Callback functor type. / 回调函数类型。
+         * @param func Callback invoked for each matching entity. / 对每个匹配实体调用的回调。
          */
         template<class F>
         void for_each(F&& func) const {
@@ -712,20 +726,42 @@ namespace alib5::ecs{
             if(!min_pool || min_size == 0)return;
 
             auto iterate_with_pool = [&]<class LeadC>(ComponentPool<LeadC>* lead_pool) {
+                auto invoke_cb = [&]<size_t... Is>(
+                    const Entity& ent,
+                    std::index_sequence<Is...>,
+                    const size_t (&slots)[sizeof...(Components) ? sizeof...(Components) : 1]
+                ) {
+                    if constexpr (requires { func(ent, std::get<Is>(pools)->data[slots[Is]]...); }) {
+                        func(ent, std::get<Is>(pools)->data[slots[Is]]...);
+                    } else if constexpr (requires { func(std::get<Is>(pools)->data[slots[Is]]...); }) {
+                        func(std::get<Is>(pools)->data[slots[Is]]...);
+                    } else if constexpr (requires { func(ent, ref(std::get<Is>(pools)->data, slots[Is])...); }) {
+                        func(ent, ref(std::get<Is>(pools)->data, slots[Is])...);
+                    }
+                };
+
                 for(const auto& [entity_id, lead_slot] : lead_pool->mapper) {
-                    bool matches = ((std::get<ComponentPool<Components>*>(pools)->has(entity_id)) && ...);
+                    size_t slots[sizeof...(Components) ? sizeof...(Components) : 1]{};
+                    bool matches = [&]<size_t... Is>(std::index_sequence<Is...>) {
+                        auto lookup_one = [&]<size_t I, class C>(ComponentPool<C>* pool) -> bool {
+                            if constexpr (std::is_same_v<C, LeadC>) {
+                                slots[I] = lead_slot;
+                                return true;
+                            } else {
+                                auto it = pool->mapper.find(entity_id);
+                                if(it == pool->mapper.end())return false;
+                                slots[I] = it->second;
+                                return true;
+                            }
+                        };
+                        return (lookup_one.template operator()<Is>(std::get<Is>(pools)) && ...);
+                    }(std::index_sequence_for<Components...>{});
                     if(!matches)continue;
 
                     Entity ent = em->get_entity_by_id(entity_id);
                     if(ent.is_null())continue;
 
-                    if constexpr (requires { func(ent, std::get<ComponentPool<Components>*>(pools)->data[*std::get<ComponentPool<Components>*>(pools)->try_get_slot(entity_id)]...); }) {
-                        func(ent, std::get<ComponentPool<Components>*>(pools)->data[*std::get<ComponentPool<Components>*>(pools)->try_get_slot(entity_id)]...);
-                    } else if constexpr (requires { func(std::get<ComponentPool<Components>*>(pools)->data[*std::get<ComponentPool<Components>*>(pools)->try_get_slot(entity_id)]...); }) {
-                        func(std::get<ComponentPool<Components>*>(pools)->data[*std::get<ComponentPool<Components>*>(pools)->try_get_slot(entity_id)]...);
-                    } else if constexpr (requires { func(ent, ref(std::get<ComponentPool<Components>*>(pools)->data, *std::get<ComponentPool<Components>*>(pools)->try_get_slot(entity_id))...); }) {
-                        func(ent, ref(std::get<ComponentPool<Components>*>(pools)->data, *std::get<ComponentPool<Components>*>(pools)->try_get_slot(entity_id))...);
-                    }
+                    invoke_cb(ent, std::index_sequence_for<Components...>{}, slots);
                 }
             };
 
@@ -754,6 +790,37 @@ namespace alib5::ecs{
 
         /// @brief 范围 for 终点 / range-for end (alib6 parity)
         [[nodiscard]] Iterator end() const;
+
+    private:
+        static auto select_min_pool_range(
+            const std::tuple<ComponentPool<Components>*...>& pools,
+            bool is_begin
+        ) {
+            using it_t = std::pmr::unordered_map<id_t, size_t>::const_iterator;
+            detail::PoolViewBase* min_pool = nullptr;
+            size_t min_size = std::numeric_limits<size_t>::max();
+            it_t cur{};
+            it_t last{};
+
+            auto check_pool = [&]<class C>(ComponentPool<C>* p) {
+                if(p && p->size() < min_size) {
+                    min_size = p->size();
+                    min_pool = static_cast<detail::PoolViewBase*>(p);
+                }
+            };
+            (check_pool(std::get<ComponentPool<Components>*>(pools)), ...);
+
+            bool picked = false;
+            auto extract = [&]<class C>(ComponentPool<C>* p) {
+                if(!picked && p && static_cast<detail::PoolViewBase*>(p) == min_pool) {
+                    cur = is_begin ? p->mapper.begin() : p->mapper.end();
+                    last = p->mapper.end();
+                    picked = true;
+                }
+            };
+            (extract(std::get<ComponentPool<Components>*>(pools)), ...);
+            return std::pair{cur, last};
+        }
     };
 
     template<class... Components>
@@ -766,12 +833,22 @@ namespace alib5::ecs{
     void View<Components...>::Iterator::advance_to_valid() {
         while (current_it != end_it) {
             id_t eid = current_it->first;
-            bool matches = (
-                ((std::get<ComponentPool<Components>*>(pools) != nullptr) && ...) &&
-                ((std::get<ComponentPool<Components>*>(pools)->has(eid)) && ...)
-            );
-            if (matches && em && em->is_valid(em->get_entity_by_id(eid))) {
-                break;
+            bool matches = [&]<size_t... Is>(std::index_sequence<Is...>) {
+                auto lookup_one = [&]<size_t I, class C>(ComponentPool<C>* pool) -> bool {
+                    if(!pool)return false;
+                    auto it = pool->mapper.find(eid);
+                    if(it == pool->mapper.end())return false;
+                    cached_slots[I] = it->second;
+                    return true;
+                };
+                return (lookup_one.template operator()<Is>(std::get<Is>(pools)) && ...);
+            }(std::index_sequence_for<Components...>{});
+
+            if (matches && em) {
+                cached_entity = em->get_entity_by_id(eid);
+                if (!cached_entity.is_null()) {
+                    break;
+                }
             }
             ++current_it;
         }
@@ -779,19 +856,17 @@ namespace alib5::ecs{
 
     template<class... Components>
     decltype(auto) View<Components...>::Iterator::operator*() const {
-        id_t eid = current_it->first;
-        Entity ent = em->get_entity_by_id(eid);
-        return std::tuple<Entity, Components&...>(
-            ent,
-            std::get<ComponentPool<Components>*>(pools)->data[
-                *std::get<ComponentPool<Components>*>(pools)->try_get_slot(eid)
-            ]...
-        );
+        return [&]<size_t... Is>(std::index_sequence<Is...>) {
+            return std::tuple<Entity, Components&...>(
+                cached_entity,
+                std::get<Is>(pools)->data[cached_slots[Is]]...
+            );
+        }(std::index_sequence_for<Components...>{});
     }
 
     template<class... Components>
     typename View<Components...>::Iterator View<Components...>::begin() const {
-        if (!em) return end();
+        if (!em || sizeof...(Components) == 0) return end();
         std::tuple<ComponentPool<Components>*...> pools = {
             em->template get_component_pool<Components>()...
         };
@@ -800,19 +875,23 @@ namespace alib5::ecs{
         bool any_empty = ((std::get<ComponentPool<Components>*>(pools)->size() == 0) || ...);
         if (any_empty) return end();
 
-        auto* lead_pool = std::get<0>(pools);
-        return Iterator(em, pools, lead_pool->mapper.begin(), lead_pool->mapper.end());
+        auto [cur, last] = select_min_pool_range(pools, true);
+        return Iterator(em, pools, cur, last);
     }
 
     template<class... Components>
     typename View<Components...>::Iterator View<Components...>::end() const {
-        if (!em) return Iterator();
+        if (!em || sizeof...(Components) == 0) return Iterator();
         std::tuple<ComponentPool<Components>*...> pools = {
             em->template get_component_pool<Components>()...
         };
-        if (std::get<0>(pools) == nullptr) return Iterator();
-        auto* lead_pool = std::get<0>(pools);
-        return Iterator(em, pools, lead_pool->mapper.end(), lead_pool->mapper.end());
+        bool all_exist = ((std::get<ComponentPool<Components>*>(pools) != nullptr) && ...);
+        if (!all_exist) return Iterator();
+        bool any_empty = ((std::get<ComponentPool<Components>*>(pools)->size() == 0) || ...);
+        if (any_empty) return Iterator();
+
+        auto [cur, last] = select_min_pool_range(pools, false);
+        return Iterator(em, pools, cur, last);
     }
 
     inline EntityWrapper EntityManager::wrap(const Entity& e) {

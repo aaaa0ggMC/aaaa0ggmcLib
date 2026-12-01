@@ -1,7 +1,7 @@
 /**
  * @file translator.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief i18n 国际化翻译系统：通用基类、只读平铺翻译器与立体多语言翻译器 (接口定义)
+ * @brief i18n localization system: GenericTranslator base, read-only FlattenTranslator snapshot, and multi-language Translator / i18n 国际化翻译系统 (alib6.data:translator)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -105,7 +105,8 @@ export namespace alib6::data {
     class Translator;
 
     /**
-     * @brief 只读平铺翻译器 (单语言快照，高性能且完全线程安全)
+     * @brief Read-only flattened single-language translation snapshot (thread-safe for concurrent reads) / 只读平铺翻译器 (单语言快照，高性能且线程安全)
+     * @note Stores all flattened keys and values in contiguous PMR buffers (`key_buffer`, `value_buffer`) indexed by `offsets` and `mapper`; copy/move constructors rebuild `mapper` views so views never dangle / 拷贝与移动构造会通过 `build_mapper()` 重建视图映射，确保不悬垂
      */
     struct FlattenTranslator : public GenericTranslator {
         enum class Type {
@@ -148,7 +149,8 @@ export namespace alib6::data {
     };
 
     /**
-     * @brief 立体多语言翻译器 (支持运行时多语言切换与目录文件批量加载)
+     * @brief Multi-language hierarchical translation manager with runtime language switching and directory loading / 立体多语言翻译器 (支持运行时切换与批量加载)
+     * @note `load_from_memory()` parses JSON translation payloads and validates required `id` & `title` fields via `Validator`; all internal trees and flattened snapshots use `res` (PMR) / 通过 `Validator` 校验必选 `id` 与 `title` 字段，内部分配均走 PMR 资源
      */
     class Translator : public GenericTranslator {
     private:

@@ -1,7 +1,7 @@
 /**
- * @file quick.inl
+ * @file quick.h
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 快速排序
+ * @brief Iterative quicksort with pluggable Lomuto, Hoare, and Median-of-Three partitioners. / 迭代式快速排序，支持 Lomuto、Hoare 与三数取中三种分区策略。
  * @version 5.0
  * @date 2026-07-15
  * 
@@ -15,7 +15,7 @@
 
 namespace alib5::algo::sort{
      /**
-     * @brief Quick sort Lomuto partitioning.
+     * @brief Quicksort Lomuto partitioning strategy. / 快速排序 Lomuto 分区策略。
      * 
      * @par Algorithm Rules / 算法规律记录
      * @code
@@ -30,12 +30,13 @@ namespace alib5::algo::sort{
      * @endcode
      */
     struct PartitionLomuto {
+        /// @brief Partition `[low, high]` using Lomuto scheme and push pending sub-ranges onto @p nodes. / 使用 Lomuto 方案对 `[low, high]` 分区并将子区间压入 @p nodes。
         template<IsRandomAccessIterator IterType, class CompareFn, class InjectFn, class Node> 
         static void partition(IterType low, IterType high, CompareFn& compare, bool reverse, InjectFn& inject, std::vector<Node>& nodes, IterType begin, IterType end);
     };
 
     /**
-     * @brief Quick sort Hoare partitioning.
+     * @brief Quicksort Hoare partitioning strategy with pivot-index tracking. / 快速排序 Hoare 分区策略（附带枢轴位置追踪）。
      * 
      * @par Algorithm Rules / 算法规律记录
      * @code
@@ -54,12 +55,13 @@ namespace alib5::algo::sort{
      * @endcode
      */
     struct PartitionHoare {
+        /// @brief Partition `[low, high]` using Hoare scheme and push pending sub-ranges onto @p nodes. / 使用 Hoare 方案对 `[low, high]` 分区并将子区间压入 @p nodes。
         template<IsRandomAccessIterator IterType, class CompareFn, class InjectFn, class Node>
         static void partition(IterType low, IterType high, CompareFn& compare, bool reverse, InjectFn& inject, std::vector<Node>& nodes, IterType begin, IterType end);
     };
 
     /**
-     * @brief Median-of-three partitioning algorithm.
+     * @brief Median-of-three partitioning strategy delegating to PartitionHoare after ordering `(low, mid, high)`. / 三数取中分区策略，在重排 `(low, mid, high)` 后委托 PartitionHoare 分区。
      * 
      * @par Algorithm Rules / 算法规律记录
      * @code
@@ -68,12 +70,24 @@ namespace alib5::algo::sort{
      * @endcode
      */
     struct PartitionMedianThree {
+        /// @brief Sort `(low, mid, high)` endpoints and delegate partitioning to PartitionHoare. / 预排序 `(low, mid, high)` 三点并委托 PartitionHoare 分区。
         template<IsRandomAccessIterator IterType, class CompareFn, class InjectFn, class Node>
         static void partition(IterType low, IterType high, CompareFn& compare, bool reverse, InjectFn& inject, std::vector<Node>& nodes, IterType begin, IterType end);
     };
 
     /**
-     * @brief [R] Basic quick sort. Time complexity O(n log n). Tier: B
+     * @brief [R] Iterative quick sort. Average time complexity `O(n log n)`. Tier: B. / 迭代式快速排序，平均时间复杂度 `O(n log n)`。
+     *
+     * @tparam PartitionMethod Partition policy (`PartitionMedianThree`, `PartitionHoare`, or `PartitionLomuto`). / 分区策略类型。
+     * @tparam IterType Random-access iterator type. / 随机访问迭代器类型。
+     * @tparam CompareFn Comparator functor type satisfying `IsCompareFn`. / 满足 `IsCompareFn` 的比较器类型。
+     * @tparam InjectFn Swap-notification hook type satisfying `IsInjectFn`. / 满足 `IsInjectFn` 的交换注入回调类型。
+     * @param i_begin Start of the range to sort. / 待排序区间起始迭代器。
+     * @param i_end End of the range to sort. / 待排序区间结束迭代器。
+     * @param i_compare Binary strict-weak-order comparator. / 二元比较函数。
+     * @param reverse Sort in descending order if true. / 若为 true 则按逆序排序。
+     * @param i_inject Optional hook invoked with swapped indices. / 可选交换回调，传入发生交换的两个元素索引。
+     * @note Allocates its explicit traversal stack via `std::vector` (non-PMR, reserved to 256 nodes). / 显式遍历栈使用标准 `std::vector` 分配（非 PMR，预留 256 个节点）。
      * 
      * @par Algorithm Rules / 算法规律记录
      * @code
@@ -97,7 +111,7 @@ namespace alib5::algo::sort{
         auto begin = make_inject_iterator(i_begin, i_inject, 0);
         auto end = make_inject_iterator(i_end, i_inject, std::distance(i_begin, i_end));
 
-        if (begin == end) return;
+        if (std::distance(begin, end) <= 1) return;
     
         struct Node {
             decltype(begin) low;
@@ -138,10 +152,10 @@ namespace alib5::algo::sort{
         std::swap(*i, *high);
         inject(i.get_index(), high.get_index());
         
-        if (i > (low + 1)) {
+        if (i - low > 1) {
             nodes.emplace_back(low, i - 1);
         }
-        if (i < (high - 1)) {
+        if (high - i > 1) {
             nodes.emplace_back(i + 1, high);
         }
     }
@@ -168,9 +182,14 @@ namespace alib5::algo::sort{
 
                     std::swap(*l, *h);
                     inject(l.get_index(), h.get_index());
+                    ++l;
+                    if (h > low) --h;
+                    else { break; }
+                } else {
+                    ++l;
+                    if (h > low) --h;
+                    else { break; }
                 }
-                ++l;
-                --h;
             }
         }
 
@@ -186,18 +205,17 @@ namespace alib5::algo::sort{
     void PartitionMedianThree::partition(IterType low, IterType high, CompareFn& compare, bool reverse, InjectFn& inject, std::vector<Node>& nodes, IterType begin, IterType end) {
         IterType pivot = (low + (high - low) / 2);
 
-        bool c1 = compare(*low, *pivot, reverse);
-        bool c2 = compare(*pivot, *high, reverse);
-    
-        if (!(c1 && c2)) {
-            bool c3 = compare(*low, *high, reverse);
-            if (!c1 && c2) {
-                std::swap(*low, *pivot);
-                inject(low.get_index(), pivot.get_index());
-            } else if (c1 && !c2) {
-                std::swap(*high, *pivot);
-                inject(high.get_index(), pivot.get_index());
-            }
+        if (compare(*pivot, *low, reverse)) {
+            std::swap(*low, *pivot);
+            inject(low.get_index(), pivot.get_index());
+        }
+        if (compare(*high, *low, reverse)) {
+            std::swap(*low, *high);
+            inject(low.get_index(), high.get_index());
+        }
+        if (compare(*high, *pivot, reverse)) {
+            std::swap(*pivot, *high);
+            inject(pivot.get_index(), high.get_index());
         }
 
         PartitionHoare::partition(low, high, compare, reverse, inject, nodes, begin, end);

@@ -1,7 +1,7 @@
 /**
  * @file bozo.cppm
  * @author aaaa0ggmc (lovelinux@yslwd.eu.org)
- * @brief 猴子排序变体 (alib6.algo:sort.bozo)
+ * @brief Randomized Bozo sort with configurable swap batch size / 猴子排序变体 (alib6.algo:sort.bozo)
  * @version 6.0
  * @date 2026-08-26
  * 
@@ -20,6 +20,13 @@ import :base;
 
 export namespace alib6::algo {
 
+    /**
+     * @brief Sort `[i_begin, i_end)` via randomized Bozo sort / 使用随机猴子排序对 `[i_begin, i_end)` 排序
+     * @tparam SwapsBetweenChecks Random pair swaps performed per sortedness check / 每次有序性检查之间执行的随机交换次数
+     * @tparam IterType Random-access iterator type / 随机访问迭代器类型
+     * @tparam CompareFn Strict weak ordering comparator / 严格弱序比较器
+     * @tparam InjectFn Optional swap hook `void(std::size_t, std::size_t)` or `std::nullptr_t` / 可选交换追踪回调
+     */
     template<
         std::size_t SwapsBetweenChecks = 31,
         IsRandomAccessIterator IterType,
@@ -61,6 +68,12 @@ export namespace alib6::algo {
         }
     }
 
+    /**
+     * @brief Sort `[i_begin, i_end)` via randomized Bozo sort with default `std::less` comparator / 使用默认 `std::less` 比较器的随机猴子排序
+     * @tparam SwapsBetweenChecks Random pair swaps performed per sortedness check / 每次有序性检查之间执行的随机交换次数
+     * @tparam IterType Random-access iterator type / 随机访问迭代器类型
+     * @tparam InjectFn Optional swap hook `void(std::size_t, std::size_t)` or `std::nullptr_t` / 可选交换追踪回调
+     */
     template<
         std::size_t SwapsBetweenChecks = 31,
         IsRandomAccessIterator IterType,

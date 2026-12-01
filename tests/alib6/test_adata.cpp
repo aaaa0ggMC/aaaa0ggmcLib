@@ -718,3 +718,36 @@ TEST(ADataTest, JsonDumpEnsureAsciiUsesSurrogatePairs) {
     raw.dump(out2, doc);
     EXPECT_NE(out2.find("é中😀"), std::string::npos);
 }
+
+TEST(ADataTest, ValidatorCopyMoveAndUnknownDirective) {
+    alib6::test::CountingMemoryResource tracker;
+
+    {
+        AData schema(&tracker);
+        schema["name"] = "TYPE STRING MIN 1";
+        schema["port"] = "TYPE INT MIN 1024 MAX 65535";
+
+        Validator v1(schema, &tracker);
+        Validator v2(v1);
+        Validator v3(std::move(v2));
+
+        AData good(&tracker);
+        good["name"] = "srv";
+        good["port"] = 8080;
+        EXPECT_TRUE(v3.validate(good).success);
+
+        AData bad(&tracker);
+        bad["name"] = "";
+        bad["port"] = 80;
+        EXPECT_FALSE(v3.validate(bad).success);
+
+        AData invalid_schema(&tracker);
+        invalid_schema["field"] = "TYPE INT TOTALLY_UNKNOWN_DIRECTIVE";
+        Validator invalid_v(&tracker);
+        auto parse_err = invalid_v.from_adata(invalid_schema);
+        EXPECT_FALSE(parse_err.empty());
+    }
+
+    EXPECT_FALSE(tracker.has_leak());
+    EXPECT_EQ(tracker.live_bytes(), 0);
+}

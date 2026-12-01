@@ -9,6 +9,7 @@
 #include <optional>
 #include <variant>
 #include <utility>
+#include <limits>
 #include <thread>
 #include <chrono>
 
@@ -114,4 +115,61 @@ TEST(LogTest, PMRMemoryIsolationAndLeakCheck) {
 
     EXPECT_FALSE(tracker.has_leak());
     EXPECT_EQ(tracker.live_bytes(), 0u);
+}
+
+TEST(LogTest, FastfmtBoolAndMonostateInsideContainers) {
+    using namespace alib5;
+    std::pmr::string buf;
+
+    std::pair<bool, bool> pb{true, false};
+    write_to_log(buf, pb);
+    EXPECT_EQ(buf, "(true, false)");
+    buf.clear();
+
+    std::variant<std::monostate, bool, int> vm{std::monostate{}};
+    write_to_log(buf, vm);
+    EXPECT_EQ(buf, "monostate");
+    buf.clear();
+
+    vm = true;
+    write_to_log(buf, vm);
+    EXPECT_EQ(buf, "true");
+    buf.clear();
+
+    std::optional<bool> ob{false};
+    write_to_log(buf, ob);
+    EXPECT_EQ(buf, "false");
+    buf.clear();
+}
+
+TEST(LogTest, LogOmitRateLimitAndAsyncShutdown) {
+    using namespace alib5;
+    struct CollectTarget : public LogTarget {
+        std::mutex mtx;
+        std::vector<std::string> lines;
+        void write(LogMsg& msg) override {
+            std::lock_guard<std::mutex> lk(mtx);
+            lines.emplace_back(msg.gen_composed());
+        }
+    };
+
+    Logger logger;
+    auto target = logger.append_mod<CollectTarget>("collect");
+    LogFactory fac(logger, "gtest5_pipe");
+
+    fac << log_omit(std::string_view("0123456789"), 4) << endlog;
+    // max_length 接近 SIZE_MAX 时不能因 无符号加法溢出 误判
+    fac << log_omit(std::string_view("safe"), std::numeric_limits<size_t>::max() - 2) << endlog;
+
+    log_rate::Info rate_info;
+    rate_info.set_type(log_rate::Info::Rate).set_rate(1.0);
+    fac << log_rate(rate_info) << "rate-first" << endlog;
+    fac << log_rate(rate_info) << "rate-dropped" << endlog;
+
+    logger.flush();
+    std::lock_guard<std::mutex> lk(target->mtx);
+    ASSERT_EQ(target->lines.size(), 3u);
+    EXPECT_NE(target->lines[0].find("0123...[+6 bytes]"), std::string::npos);
+    EXPECT_NE(target->lines[1].find("safe"), std::string::npos);
+    EXPECT_NE(target->lines[2].find("rate-first"), std::string::npos);
 }

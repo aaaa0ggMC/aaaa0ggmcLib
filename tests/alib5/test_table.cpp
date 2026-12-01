@@ -222,22 +222,9 @@ TEST(TableTest, GoldenReferenceByteExact) {
     auto rendered_pmr = tbl.str();
     const std::string rendered(rendered_pmr.data(), rendered_pmr.size());
 
-    // 1) 与内联金标准逐字节相等（不依赖外部文件，保证测试可移植）
+    // 与内联金标准逐字节相等（不依赖外部文件，保证测试从任意工作目录零跳过通过）
     ASSERT_EQ(rendered.size(), kGolden.size());
     EXPECT_EQ(rendered, kGolden) << "alib5 表格渲染与内联金标准不一致";
-
-    // 2) 参考文件存在时，直接与 alib6 实际渲染结果逐字节比对
-    std::ifstream ref("/tmp/opencode/table_ref6.txt", std::ios::binary);
-    if (ref) {
-        std::ostringstream ss;
-        ss << ref.rdbuf();
-        const std::string expected = ss.str();
-        ASSERT_EQ(rendered.size(), expected.size())
-            << "长度不一致: alib5=" << rendered.size() << " ref6=" << expected.size();
-        EXPECT_EQ(rendered, expected) << "alib5 表格渲染与 /tmp/opencode/table_ref6.txt 不一致";
-    } else {
-        GTEST_SKIP() << "/tmp/opencode/table_ref6.txt 不存在，仅校验内联金标准";
-    }
 }
 
 // ==================== 整列右对齐语义 ====================
